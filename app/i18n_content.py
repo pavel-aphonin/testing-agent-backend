@@ -620,6 +620,17 @@ def localize_help_article_dict(data: dict[str, Any], lang: str) -> dict[str, Any
 # ── Release Notes (English translations by version) ──────────────────────────
 
 RELEASE_NOTES_EN: dict[str, dict[str, str]] = {
+    "0.16.2": {
+        "title": "Apple HIG macOS 27.3 Liquid Glass Design System (Dark, Light & Reduced Transparency) across Figma and MarkovAgent.app",
+        "excerpt": "Upgraded both the Figma design system and native SwiftUI MarkovAgent.app client to Apple HIG macOS 27.3 Liquid Glass and WCAG 2.2 AA / APCA standards with adaptive Light/Dark palettes, concentric squircles, SMAppService login items, 16 GB OOM guardrails, and simulator/log filtering.",
+        "body_md": (
+            "## What's new in v0.16.2\n\n"
+            "- **Apple HIG macOS 27.3 Liquid Glass optical architecture** — separated the translucent *Functional Liquid Glass Layer* (floating sidebar `r=14`, toolbar capsules, and `MenuBarExtra` popover `r=24`) from the high-contrast *Vibrant Content Layer*, using concentric G2 squircles and monochrome/accented SF Symbols 7.\n"
+            "- **Adaptive Light / Dark appearances & WCAG 2.2 AA / APCA accessibility** — `MarkovAgent.app` dynamically adapts to macOS Light and Dark modes, honors *Reduce Transparency* and *Reduce Motion*, and adds full keyboard navigation (`⌘0`, `⌘1–⌘4`, `⌘R`, `⌘,`) and VoiceOver traits.\n"
+            "- **First-run onboarding, SSD storage controls & 16 GB OOM guardrail** — added pre-flight environment checks on first launch, confirmation-gated Keychain unpairing, `SMAppService` launch-at-login toggle, SSD free-space gauge, Finder/model cleanup controls, and a 16 GB unified-memory guardrail.\n"
+            "- **Simulator search, ScreenCaptureKit status & diagnostic log export** — added instant iOS/Android device filtering, macOS Screen Recording permission guidance, and 1-click `.log` diagnostic bundle export."
+        ),
+    },
     "0.16.1": {
         "title": "Western-only LLM stack alignment (Gemma 4, Ministral 3, Shieldstral, Granite 4.1, Nomic Embed v2) across macOS Agent and UI",
         "excerpt": "Aligned the macOS ModelPackManager, model registration templates, and built-in documentation exclusively with our approved 11-model Western AI stack.",
