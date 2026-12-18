@@ -17,8 +17,8 @@ from typing import Annotated
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
-from fastapi.responses import FileResponse
-from sqlalchemy import or_, select
+from fastapi.responses import FileResponse, RedirectResponse
+from sqlalchemy import or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.users import current_active_user, require_permission
@@ -26,7 +26,9 @@ from app.config import settings
 from app.db import get_async_session
 from app.models.device_config import DeviceConfig
 from app.models.run import Edge, Run, RunStatus, Screen
+from app.models.runner_node import RunnerNode
 from app.models.user import User
+from app.services.blob_storage import load_upload_meta
 from app.schemas.pagination import (
     DEFAULT_PER_PAGE,
     MAX_PER_PAGE,
@@ -283,11 +285,10 @@ async def create_run_v2(
     from app.auth.users import require_workspace_membership
     await require_workspace_membership(session, user, payload.workspace_id)
 
-    # Verify the app upload exists
-    meta_path = Path(settings.app_uploads_dir) / payload.app_file_id / "meta.json"
-    if not meta_path.exists():
+    # Verify the app upload exists (local meta.json or Redis cache on serverless)
+    meta = await load_upload_meta(payload.app_file_id)
+    if meta is None:
         raise HTTPException(400, "Сборка приложения не найдена. Сначала загрузите файл сборки.")
-    meta = json.loads(meta_path.read_text())
 
     # Verify the device config exists and is active
     result = await session.execute(
@@ -481,6 +482,8 @@ async def get_edge_screenshot(
     rel_path = edge.screenshot_after_path if side == "after" else edge.screenshot_before_path
     if not rel_path:
         raise HTTPException(status_code=404, detail="Скриншот не был сохранён")
+    if rel_path.startswith(("http://", "https://")):
+        return RedirectResponse(url=rel_path, status_code=status.HTTP_307_TEMPORARY_REDIRECT)
     file_path = Path(settings.app_uploads_dir) / rel_path
     if not file_path.exists():
         raise HTTPException(status_code=404, detail="Файл скриншота отсутствует")
@@ -519,16 +522,15 @@ async def get_run_diff(
     return await diff_runs(session, run_id, against)
 
 
-def _resolve_app_file(payload_app_file_id: str | None, source_run: Run) -> str | None:
+async def _resolve_app_file(payload_app_file_id: str | None, source_run: Run) -> str | None:
     """PER-40 / PER-41: pick the app the new run will install. Falls
     back to the source run's app_file_path when the caller didn't
     upload a new build. Returns the relative path that goes into
     Run.app_file_path."""
     if payload_app_file_id:
-        meta_path = Path(settings.app_uploads_dir) / payload_app_file_id / "meta.json"
-        if not meta_path.exists():
+        meta = await load_upload_meta(payload_app_file_id)
+        if meta is None:
             raise HTTPException(400, "Сборка приложения не найдена. Сначала загрузите файл сборки.")
-        meta = json.loads(meta_path.read_text())
         return meta["app_relative_path"]
     return source_run.app_file_path
 
@@ -600,7 +602,7 @@ async def replay_path(
             "Указанные переходы должны принадлежать этому запуску и образовывать связную цепочку",
         )
 
-    app_path = _resolve_app_file(payload.app_file_id, src)
+    app_path = await _resolve_app_file(payload.app_file_id, src)
     if app_path is None:
         raise HTTPException(400, "У исходного запуска отсутствует сборка приложения — укажите новую сборку")
     dc = await _resolve_device_config(session, payload.device_config_id, src)
@@ -613,9 +615,7 @@ async def replay_path(
     # for legacy compat we keep the source run's bundle_id around.
     bundle_id = src.bundle_id
     if payload.app_file_id:
-        meta = json.loads(
-            (Path(settings.app_uploads_dir) / payload.app_file_id / "meta.json").read_text()
-        )
+        meta = await load_upload_meta(payload.app_file_id) or {}
         bundle_id = meta.get("bundle_id") or bundle_id
 
     new_run = Run(
@@ -676,7 +676,7 @@ async def start_from_screen(
             "Целевой экран недостижим из начального состояния в графе этого запуска.",
         )
 
-    app_path = _resolve_app_file(payload.app_file_id, src)
+    app_path = await _resolve_app_file(payload.app_file_id, src)
     if app_path is None:
         raise HTTPException(400, "У исходного запуска отсутствует сборка приложения — укажите новую сборку")
     dc = await _resolve_device_config(session, payload.device_config_id, src)
@@ -687,9 +687,7 @@ async def start_from_screen(
         )
     bundle_id = src.bundle_id
     if payload.app_file_id:
-        meta = json.loads(
-            (Path(settings.app_uploads_dir) / payload.app_file_id / "meta.json").read_text()
-        )
+        meta = await load_upload_meta(payload.app_file_id) or {}
         bundle_id = meta.get("bundle_id") or bundle_id
 
     new_run = Run(
@@ -799,6 +797,12 @@ async def get_screen_screenshot(
     if screen is None or not screen.screenshot_path:
         raise HTTPException(status_code=404, detail="Скриншот не найден")
 
+    if screen.screenshot_path.startswith(("http://", "https://")):
+        return RedirectResponse(
+            url=screen.screenshot_path,
+            status_code=status.HTTP_307_TEMPORARY_REDIRECT,
+        )
+
     file_path = Path(settings.app_uploads_dir) / screen.screenshot_path
     if not file_path.exists():
         raise HTTPException(status_code=404, detail="Файл скриншота отсутствует")
@@ -838,6 +842,11 @@ async def cancel_run(
     from datetime import datetime, timezone
     run.status = RunStatus.CANCELLED.value
     run.finished_at = datetime.now(timezone.utc)
+    await session.execute(
+        update(RunnerNode)
+        .where(RunnerNode.current_run_id == run.id)
+        .values(current_run_id=None, status="online")
+    )
     await session.commit()
 
     # Broadcast so subscribed UIs see the status flip immediately.
@@ -877,6 +886,11 @@ async def delete_run(
         from app.redis_bus import publish_run_event
         run.status = RunStatus.CANCELLED.value
         run.finished_at = datetime.now(timezone.utc)
+        await session.execute(
+            update(RunnerNode)
+            .where(RunnerNode.current_run_id == run.id)
+            .values(current_run_id=None, status="online")
+        )
         await session.commit()
         await publish_run_event(
             str(run.id),

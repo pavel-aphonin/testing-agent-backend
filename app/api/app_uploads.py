@@ -29,6 +29,11 @@ from app.auth.users import current_active_user, require_permission
 from app.config import settings
 from app.models.user import User
 from app.schemas.app_upload import AppUploadResponse
+from app.services.blob_storage import (
+    cache_upload_meta,
+    is_blob_enabled,
+    upload_file_to_blob,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -197,7 +202,9 @@ async def list_recent_uploads(
             try:
                 data = json.loads(meta_file.read_text())
                 rel = data.get("app_relative_path") or ""
-                if not rel or not (uploads_root / rel).exists():
+                has_local = bool(rel and (uploads_root / rel).exists())
+                has_blob = bool(data.get("blob_url"))
+                if not has_local and not has_blob:
                     continue
                 mtime = meta_file.stat().st_mtime
                 found.append((
@@ -316,6 +323,15 @@ async def upload_app(
             bundle_id, app_name = await asyncio.to_thread(
                 _read_android_package, raw_path
             )
+            preserved_archive = upload_dir / f"raw_archive{ext}"
+            if preserved_archive.resolve() != raw_path.resolve():
+                import os as _os
+
+                try:
+                    _os.link(raw_path, preserved_archive)
+                except OSError:
+                    await asyncio.to_thread(shutil.copy2, raw_path, preserved_archive)
+            archive_for_remote = raw_path
             app_relative_path = f"{upload_id}/{safe_name}"
             platform = "android"
         else:
@@ -350,10 +366,32 @@ async def upload_app(
                 shutil.move, str(app_bundle), str(final_app_path)
             )
             await asyncio.to_thread(shutil.rmtree, extract_dir, ignore_errors=True)
-            await asyncio.to_thread(raw_path.unlink, missing_ok=True)
+
+            # Preserve the raw uploaded archive (<upload_dir>/raw_archive<ext>)
+            # so remote macOS workers can download it via
+            # GET /api/internal/runs/{run_id}/app-archive.
+            preserved_archive = upload_dir / f"raw_archive{ext}"
+            if raw_path.resolve() != preserved_archive.resolve():
+                await asyncio.to_thread(
+                    shutil.move, str(raw_path), str(preserved_archive)
+                )
+            archive_for_remote = preserved_archive
 
             app_relative_path = f"{upload_id}/{app_bundle.name}"
             platform = "ios"
+
+        blob_url: str | None = None
+        if is_blob_enabled():
+            content_type = (
+                "application/vnd.android.package-archive"
+                if ext == ".apk"
+                else "application/zip"
+            )
+            blob_url = await upload_file_to_blob(
+                f"uploads/{upload_id}/{safe_name}",
+                archive_for_remote,
+                content_type=content_type,
+            )
 
         # Write metadata for the run creation endpoint to read later
         meta = {
@@ -363,10 +401,13 @@ async def upload_app(
             "platform": platform,
             "app_relative_path": app_relative_path,
             "original_filename": safe_name,
+            "archive_filename": archive_for_remote.name,
+            "blob_url": blob_url,
         }
         await asyncio.to_thread(
             (upload_dir / "meta.json").write_text, json.dumps(meta, indent=2)
         )
+        await cache_upload_meta(upload_id, meta)
 
         logger.info(
             "App uploaded: %s → %s (%s, %s)",

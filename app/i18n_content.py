@@ -620,6 +620,17 @@ def localize_help_article_dict(data: dict[str, Any], lang: str) -> dict[str, Any
 # ── Release Notes (English translations by version) ──────────────────────────
 
 RELEASE_NOTES_EN: dict[str, dict[str, str]] = {
+    "0.16.0": {
+        "title": "Native macOS 27.3 Liquid Glass client, 1-click cloud pairing, and tiered 16 GB Core-Only / 36+ GB Full AI profiles",
+        "excerpt": "Connect any Apple Silicon Mac to cloud or on-prem Markov servers in one click via markov://, stream live simulator video through NAT, and run smoothly on 16 GB Macs in Core-Only mode or 36+ GB workstations in Full AI mode.",
+        "body_md": (
+            "## What's new in v0.16.0\n\n"
+            "- **Native Markov Agent for macOS 27.3 (Liquid Glass)** — standalone desktop & menu-bar client built with macOS 27.3 Liquid Glass materials, live Xcode / iOS Simulator / Android Emulator health checks, and local AI runtime controls.\n"
+            "- **1-click cloud connection (`markov://connect`)** — mint workspace-scoped runner tokens (`mkv_live_...`), pair your Mac directly from the web UI in a single click, and auto-seed available simulator devices on fresh cloud deployments.\n"
+            "- **Tiered hardware profiles: 16 GB Core-Only & 36+ GB Full AI** — **16 GB** Macs run deterministic exploration and scripted flows effortlessly in *Core-Only* mode without loading local LLMs, **24 GB** Macs enable *Compact AI*, and **36+ GB** Macs unlock the complete multimodal *Full AI* pipeline.\n"
+            "- **Outbound live simulator video streaming & serverless-safe builds** — remote Mac runners behind NAT pull `.app.zip`, `.ipa`, and `.apk` archives securely (with Vercel Blob & `/tmp` serverless fallback) and push live MJPEG simulator frames straight to your browser."
+        ),
+    },
     "0.15.3": {
         "title": "Unified Dictionaries section and cloud build configuration",
         "excerpt": "Removed the duplicate Custom Dictionaries sidebar item — all system and workspace dictionaries now live together inside the single Dictionaries hub.",

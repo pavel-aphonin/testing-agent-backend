@@ -210,9 +210,41 @@ class Settings(BaseSettings):
             )
         return v
 
-    # App uploads (shared volume with host worker)
+    # App uploads (shared volume with host worker; auto-falls back to /tmp/ta-app-uploads on serverless)
     app_uploads_dir: str = "/var/lib/app-uploads"
     app_max_upload_bytes: int = 2_000_000_000  # 2 GB (banking SuperApps are 500MB–1.5GB)
+
+    # Optional Vercel Blob REST storage token (BLOB_READ_WRITE_TOKEN)
+    blob_read_write_token: str = ""
+
+    @field_validator("app_uploads_dir")
+    @classmethod
+    def _ensure_writable_uploads_dir(cls, v: str) -> str:
+        """Fall back to /tmp/ta-app-uploads when /var/lib/app-uploads is read-only
+        (e.g. Vercel serverless Linux functions)."""
+        import logging
+        import os
+        from pathlib import Path
+
+        target = Path(v or "/var/lib/app-uploads")
+        try:
+            target.mkdir(parents=True, exist_ok=True)
+            if os.access(target, os.W_OK):
+                return str(target)
+        except OSError:
+            pass
+
+        fallback = Path("/tmp/ta-app-uploads")
+        try:
+            fallback.mkdir(parents=True, exist_ok=True)
+        except OSError:
+            pass
+        logging.getLogger(__name__).warning(
+            "APP_UPLOADS_DIR '%s' is not writable; falling back to '%s'",
+            v,
+            fallback,
+        )
+        return str(fallback)
 
     # PER-183: Sentry / observability.
     # Lazy init — when ``sentry_dsn`` is empty (default) the SDK is

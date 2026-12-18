@@ -144,16 +144,24 @@ async def get_available_configs(
         User,
         Depends(require_any_permission("devices.view", "dictionaries.view")),
     ],
+    workspace_id: UUID | None = None,
 ) -> SimulatorConfigReport:
     """Return all runtimes + device types the worker reported as available."""
-    redis = get_redis()
-    raw = await redis.get("simulator:config")
+    raw: str | None = None
+    try:
+        redis = get_redis()
+        if workspace_id is not None:
+            raw = await redis.get(f"simulator:config:{workspace_id}")
+        if raw is None:
+            raw = await redis.get("simulator:config")
+    except Exception as exc:
+        logger.warning("Redis unavailable while reading simulator:config: %s", exc)
     if raw is None:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail=(
                 "Ни один воркер ещё не передал список доступных симуляторов. "
-                "Убедитесь, что хост-воркер запущен."
+                "Убедитесь, что хост-воркер или macOS-агент запущен."
             ),
         )
     return SimulatorConfigReport.model_validate_json(raw)

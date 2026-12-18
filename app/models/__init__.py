@@ -69,6 +69,7 @@ from app.models.reference import (
 from app.models.user_table_pref import UserTablePref
 from app.models.role import Role
 from app.models.run import Edge, Run, RunMode, RunStatus, Screen
+from app.models.runner_node import RunnerNode
 from app.models.scenario import Scenario
 from app.models.system_prompt import SystemPrompt
 from app.models.test_data import TestData
@@ -125,6 +126,7 @@ __all__ = [
     "Run",
     "RunMode",
     "RunStatus",
+    "RunnerNode",
     "Scenario",
     "Screen",
     "SystemPrompt",

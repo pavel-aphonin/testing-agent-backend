@@ -1,29 +1,22 @@
-"""/api/worker/status — public endpoint for the UI's "Connected" indicator.
-
-Status comes from a Redis key the worker updates on every heartbeat and on
-every event post. Considered "connected" if the timestamp is within
-HEARTBEAT_FRESHNESS_SEC of now. We don't track per-worker IDs because the
-demo assumes a single worker — the indicator is "is anyone alive?", not
-"how many workers".
-
-There's also a worker-token POST that the worker uses to push its heartbeat.
-Heartbeats are best-effort (Redis down ≠ worker down), so the UI shows
-"unknown" rather than "disconnected" if the heartbeat key is missing.
-"""
+"""/api/worker/status — public endpoint for the UI's "Connected" indicator."""
 
 from __future__ import annotations
 
 import time
+from datetime import datetime, timezone
 from typing import Annotated
 
 from fastapi import APIRouter, Depends
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.internal_runs import require_worker_token
+from app.db import get_async_session
+from app.models.runner_node import RunnerNode
 from app.redis_bus import get_redis
 
-# How fresh a heartbeat must be to count as "connected". Worker pings
-# every 5 sec; we allow 3x that to survive transient glitches.
 HEARTBEAT_FRESHNESS_SEC = 15
+RUNNER_NODE_FRESHNESS_SEC = 45
 HEARTBEAT_KEY = "worker:heartbeat"
 
 public_router = APIRouter(prefix="/api/worker", tags=["worker"])
@@ -31,34 +24,54 @@ internal_router = APIRouter(prefix="/api/internal/worker", tags=["worker", "inte
 
 
 @public_router.get("/status")
-async def get_worker_status() -> dict:
-    """Return the worker's connection status.
+async def get_worker_status(
+    session: Annotated[AsyncSession, Depends(get_async_session)],
+) -> dict:
+    """Return the worker's connection status across Redis heartbeat and RunnerNodes."""
+    best_age: float | None = None
+    has_online_runner = False
 
-    States:
-    - connected: heartbeat within HEARTBEAT_FRESHNESS_SEC
-    - stale: heartbeat older than HEARTBEAT_FRESHNESS_SEC (worker may be busy)
-    - unknown: no heartbeat ever / Redis unavailable
-    """
     try:
-        redis = await get_redis()
+        redis = get_redis()
         raw = await redis.get(HEARTBEAT_KEY)
+        if raw is not None:
+            best_age = max(0.0, time.time() - float(raw))
     except Exception:
-        return {"status": "unknown", "last_heartbeat_ago_sec": None}
-
-    if raw is None:
-        return {"status": "unknown", "last_heartbeat_ago_sec": None}
+        pass
 
     try:
-        last_ts = float(raw)
-    except (TypeError, ValueError):
+        latest_hb = (
+            await session.execute(
+                select(RunnerNode.last_heartbeat_at)
+                .where(
+                    RunnerNode.is_active.is_(True),
+                    RunnerNode.last_heartbeat_at.is_not(None),
+                )
+                .order_by(RunnerNode.last_heartbeat_at.desc())
+                .limit(1)
+            )
+        ).scalar_one_or_none()
+        if latest_hb is not None:
+            if latest_hb.tzinfo is None:
+                latest_hb = latest_hb.replace(tzinfo=timezone.utc)
+            node_age = max(
+                0.0, (datetime.now(timezone.utc) - latest_hb).total_seconds()
+            )
+            if node_age <= RUNNER_NODE_FRESHNESS_SEC:
+                has_online_runner = True
+            if best_age is None or node_age < best_age:
+                best_age = node_age
+    except Exception:
+        pass
+
+    if best_age is None:
         return {"status": "unknown", "last_heartbeat_ago_sec": None}
 
-    age = time.time() - last_ts
-    if age <= HEARTBEAT_FRESHNESS_SEC:
+    if has_online_runner or best_age <= HEARTBEAT_FRESHNESS_SEC:
         state = "connected"
     else:
         state = "stale"
-    return {"status": state, "last_heartbeat_ago_sec": round(age, 1)}
+    return {"status": state, "last_heartbeat_ago_sec": round(best_age, 1)}
 
 
 @internal_router.post(
@@ -68,9 +81,8 @@ async def get_worker_status() -> dict:
 async def post_heartbeat() -> dict:
     """Worker pings this every few seconds so the UI knows it's alive."""
     try:
-        redis = await get_redis()
+        redis = get_redis()
         await redis.set(HEARTBEAT_KEY, str(time.time()), ex=60)
         return {"ok": True}
     except Exception:
-        # Heartbeats are best-effort; never fail the worker because Redis is down.
         return {"ok": False}

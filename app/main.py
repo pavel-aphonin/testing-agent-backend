@@ -31,6 +31,7 @@ from app.api import module_assignments as module_assignments_api
 from app.api import run_mirror as run_mirror_api
 from app.api import profile as profile_api
 from app.api import run_ws as run_ws_api
+from app.api import runners as runners_api
 from app.api import runs as runs_api
 from app.api import scenario_shapes as scenario_shapes_api
 from app.api import scenarios as scenarios_api
@@ -73,6 +74,7 @@ from app.models import (  # noqa: F401  registers all tables on Base.metadata
     ModuleAssignment,
     Role,
     Run,
+    RunnerNode,
     Notification,
     NotificationType,
     Workspace,
@@ -161,7 +163,7 @@ def _resolve_app_version() -> str:
                 return v
     except Exception:
         pass
-    return "0.15.3"
+    return "0.16.0"
 
 
 APP_VERSION = _resolve_app_version()
@@ -183,6 +185,7 @@ app = FastAPI(
     openapi_tags=[
         {"name": "auth", "description": "Аутентификация (JWT)."},
         {"name": "runs", "description": "Запуски исследования приложений."},
+        {"name": "runners", "description": "Удалённые macOS-агенты (Markov Agent) рабочего пространства."},
         {"name": "scenarios", "description": "Сценарии тестирования."},
         {"name": "scenario-shapes", "description": "Палитра фигур визуального редактора сценариев."},
         {"name": "test-data", "description": "Тестовые данные для подстановки в сценарии."},
@@ -504,6 +507,8 @@ app.include_router(internal_grounder_api.router)
 app.include_router(hf_models_api.router)
 app.include_router(knowledge_api.router)
 app.include_router(run_mirror_api.router)
+app.include_router(run_mirror_api.internal_router)
+app.include_router(runners_api.router)
 app.include_router(scenarios_api.router)
 app.include_router(scenario_shapes_api.router)
 app.include_router(system_prompts_api.admin_router)

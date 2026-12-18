@@ -16,11 +16,11 @@ from __future__ import annotations
 
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, Header, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.config import settings
+from app.api.internal_runs import require_worker_token
 from app.db import get_async_session
 from app.models.llm_model import LLMModel
 from app.models.module_assignment import ModuleAssignment, ModuleRole
@@ -29,23 +29,6 @@ router = APIRouter(
     prefix="/api/internal/module-assignments",
     tags=["internal"],
 )
-
-
-def require_worker_token(
-    authorization: Annotated[str | None, Header()] = None,
-) -> None:
-    """Same Bearer-token gate as internal_runs.py.
-
-    Kept inline rather than imported so this router has no surprise
-    coupling — if the worker auth scheme changes we update both
-    files explicitly.
-    """
-    expected = f"Bearer {settings.worker_token}"
-    if authorization != expected:
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Invalid worker token",
-        )
 
 
 @router.get(
