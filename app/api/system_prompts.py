@@ -24,13 +24,14 @@ import re
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Request, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.internal_runs import require_worker_token
 from app.auth.users import require_permission
 from app.db import get_async_session
+from app.i18n_content import localize_system_prompt_dict, pick_request_lang
 from app.models.system_prompt import SystemPrompt
 from app.models.user import User
 from app.schemas.system_prompt import SystemPromptRead, SystemPromptUpdate
@@ -61,30 +62,41 @@ def _validate_placeholders(content: str, required: list[str]) -> list[str]:
 
 @admin_router.get("", response_model=list[SystemPromptRead])
 async def list_prompts(
+    request: Request,
     _admin: Annotated[User, Depends(require_permission("users.view"))],
     session: Annotated[AsyncSession, Depends(get_async_session)],
-) -> list[SystemPrompt]:
+) -> list[dict]:
     """List every seeded + custom prompt slot. Admin only."""
+    lang = pick_request_lang(request)
     result = await session.execute(
         select(SystemPrompt).order_by(SystemPrompt.code.asc())
     )
-    return list(result.scalars().all())
+    return [
+        localize_system_prompt_dict(
+            SystemPromptRead.model_validate(row).model_dump(), lang
+        )
+        for row in result.scalars().all()
+    ]
 
 
 @admin_router.get("/{code}", response_model=SystemPromptRead)
 async def get_prompt_admin(
     code: str,
+    request: Request,
     _admin: Annotated[User, Depends(require_permission("users.view"))],
     session: Annotated[AsyncSession, Depends(get_async_session)],
-) -> SystemPrompt:
+) -> dict:
+    lang = pick_request_lang(request)
     row = (
         await session.execute(
             select(SystemPrompt).where(SystemPrompt.code == code)
         )
     ).scalar_one_or_none()
     if row is None:
-        raise HTTPException(status_code=404, detail="prompt_not_found")
-    return row
+        raise HTTPException(status_code=404, detail="Системный промпт не найден")
+    return localize_system_prompt_dict(
+        SystemPromptRead.model_validate(row).model_dump(), lang
+    )
 
 
 @admin_router.patch("/{code}", response_model=SystemPromptRead)
@@ -100,7 +112,7 @@ async def update_prompt(
         )
     ).scalar_one_or_none()
     if row is None:
-        raise HTTPException(status_code=404, detail="prompt_not_found")
+        raise HTTPException(status_code=404, detail="Системный промпт не найден")
     patch = payload.model_dump(exclude_unset=True)
     if "content" in patch and patch["content"] is not None:
         missing = _validate_placeholders(patch["content"], row.placeholders)
@@ -142,7 +154,7 @@ async def reset_prompt(
         )
     ).scalar_one_or_none()
     if row is None:
-        raise HTTPException(status_code=404, detail="prompt_not_found")
+        raise HTTPException(status_code=404, detail="Системный промпт не найден")
     row.content = row.default_content
     await session.commit()
     await session.refresh(row)

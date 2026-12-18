@@ -152,7 +152,7 @@ PERMISSION_SECTIONS: dict[str, SectionMeta] = {
         "label_en": "Store apps",
         "permissions": {
             "apps.upload":   {"ru": "Загружать бандлы", "en": "Upload bundles"},
-            "apps.moderate": {"ru": "Модерировать (approve/reject)", "en": "Moderate (approve/reject)"},
+            "apps.moderate": {"ru": "Модерировать (одобрение и отклонение)", "en": "Moderate (approve/reject)"},
         },
     },
 }

@@ -26,6 +26,7 @@ class RefPlatform(Base):
     name: Mapped[str] = mapped_column(String(100), nullable=False)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
     sort_order: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    is_system: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false", nullable=False)
 
 
 class RefOsVersion(Base):
@@ -35,6 +36,7 @@ class RefOsVersion(Base):
     name: Mapped[str] = mapped_column(String(100), nullable=False)
     platform_code: Mapped[str] = mapped_column(String(50), nullable=False, index=True)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    is_system: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false", nullable=False)
 
 
 class RefDeviceType(Base):
@@ -44,6 +46,7 @@ class RefDeviceType(Base):
     name: Mapped[str] = mapped_column(String(150), nullable=False)
     platform_code: Mapped[str] = mapped_column(String(50), nullable=False, index=True)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    is_system: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false", nullable=False)
 
 
 class RefActionType(Base):
@@ -105,3 +108,51 @@ class RefAppCategory(Base):
     # System rows (seeded on install) cannot be deleted via the admin
     # UI — the reference-CRUD factory already honours this flag.
     is_system: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+
+
+class _StyledRefMixin:
+    id: Mapped[uuid.UUID] = mapped_column(PG_UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    code: Mapped[str] = mapped_column(String(50), unique=True, nullable=False)
+    name: Mapped[str] = mapped_column(String(120), nullable=False)
+    color: Mapped[str] = mapped_column(String(32), default="#8c8c8c", nullable=False)
+    description: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    sort_order: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    is_system: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+
+
+class RefDefectKind(_StyledRefMixin, Base):
+    """Configurable defect classification kinds (functional, ui, validation, etc.)."""
+
+    __tablename__ = "ref_defect_kinds"
+
+
+class RefExplorationMode(_StyledRefMixin, Base):
+    """Configurable exploration modes (ai, hybrid, mc, etc.)."""
+
+    __tablename__ = "ref_exploration_modes"
+
+
+class RefRunStatus(_StyledRefMixin, Base):
+    """Configurable run lifecycle status labels and colours."""
+
+    __tablename__ = "ref_run_statuses"
+
+
+class RefAppStatus(_StyledRefMixin, Base):
+    """Configurable app store moderation status labels and colours."""
+
+    __tablename__ = "ref_app_statuses"
+
+
+class RefLlmProvider(_StyledRefMixin, Base):
+    """Configurable LLM / perception runtime providers."""
+
+    __tablename__ = "ref_llm_providers"
+
+
+class RefDefectStatus(_StyledRefMixin, Base):
+    """Configurable defect triage lifecycle statuses (open, confirmed, etc.)."""
+
+    __tablename__ = "ref_defect_statuses"
+

@@ -57,17 +57,50 @@ def _read_ios_bundle_info(app_dir: Path) -> tuple[str, str]:
         or app_dir.stem
     )
     if not bundle_id:
-        raise ValueError("CFBundleIdentifier not found in Info.plist")
+        raise ValueError("В Info.plist не найден идентификатор CFBundleIdentifier")
     return bundle_id, app_name
 
 
 def _extract_zip(raw_path: Path, extract_dir: Path) -> None:
     """Pure-sync zip extraction — wrapped in asyncio.to_thread by the
-    handler so it doesn't block the event loop on big builds (PER-47)."""
+    handler so it doesn't block the event loop on big builds (PER-47).
+
+    Preserves Unix executable bits (0755 on Mach-O app/framework binaries)
+    and symbolic links inside .framework bundles, while skipping __MACOSX
+    resource-fork entries so codesign verification succeeds on iOS Simulator.
+    """
+    import os
+    import stat
+
     if not zipfile.is_zipfile(raw_path):
-        raise ValueError("File is not a valid zip archive")
+        raise ValueError("Файл не является корректным ZIP-архивом")
+    extract_root = extract_dir.resolve()
+    extract_root.mkdir(parents=True, exist_ok=True)
     with zipfile.ZipFile(raw_path, "r") as zf:
-        zf.extractall(extract_dir)
+        for zi in zf.infolist():
+            name = zi.filename
+            if name.startswith("__MACOSX/") or name == "__MACOSX":
+                continue
+            target = (extract_root / name).resolve()
+            try:
+                target.relative_to(extract_root)
+            except ValueError:
+                continue
+            unix_mode = (zi.external_attr >> 16) & 0xFFFF
+            if stat.S_ISLNK(unix_mode):
+                target.parent.mkdir(parents=True, exist_ok=True)
+                link_dest = zf.read(zi).decode("utf-8")
+                if target.exists() or target.is_symlink():
+                    target.unlink()
+                os.symlink(link_dest, target)
+            elif zi.is_dir():
+                target.mkdir(parents=True, exist_ok=True)
+            else:
+                target.parent.mkdir(parents=True, exist_ok=True)
+                with zf.open(zi, "r") as src, open(target, "wb") as dst:
+                    shutil.copyfileobj(src, dst, length=1024 * 1024)
+                if unix_mode & 0o777:
+                    os.chmod(target, unix_mode & 0o7777)
 
 
 def _read_android_package(apk_path: Path) -> tuple[str, str]:
@@ -107,24 +140,90 @@ def _read_android_package(apk_path: Path) -> tuple[str, str]:
         except (FileNotFoundError, subprocess.TimeoutExpired):
             continue
 
-    # Fallback: read package from AndroidManifest.xml inside the zip
-    # (binary XML — we look for the package attribute heuristically)
+    # Fallback: read package from binary AndroidManifest.xml inside the APK
+    # (supports both UTF-8 and UTF-16LE AXML string pools when aapt2 is absent).
     import re
 
+    _NOISE_PKGS = {
+        "android.intent.action",
+        "android.intent.category",
+        "android.permission",
+        "androidx.core.app",
+        "com.google.android",
+    }
     with zipfile.ZipFile(apk_path, "r") as zf:
         if "AndroidManifest.xml" in zf.namelist():
             raw = zf.read("AndroidManifest.xml")
-            # Binary XML contains UTF-16 strings; look for package-like patterns
-            text = raw.decode("utf-8", errors="ignore")
-            matches = re.findall(r"[a-z][a-z0-9]*\.[a-z][a-z0-9.]+", text)
-            for m in matches:
-                if "." in m and len(m) > 5:
-                    return m, m
+            candidates: list[str] = []
+            for enc in ("utf-16le", "utf-8", "latin-1"):
+                text = raw.decode(enc, errors="ignore")
+                for m in re.findall(r"[a-zA-Z][a-zA-Z0-9_]*(?:\.[a-zA-Z][a-zA-Z0-9_]*){1,6}", text):
+                    low = m.lower()
+                    if (
+                        len(m) > 5
+                        and not low.startswith("android.")
+                        and not low.startswith("androidx.")
+                        and not low.endswith((".xml", ".png", ".jpg", ".webp", ".dex", ".so"))
+                        and not any(low.startswith(np) for np in _NOISE_PKGS)
+                        and any(c.islower() for c in m)
+                    ):
+                        candidates.append(m)
+                if candidates:
+                    return candidates[0], candidates[0].rsplit(".", 1)[-1].title()
 
     raise ValueError(
-        "Could not extract package name from APK. "
-        "Install aapt2 or ensure the APK contains a valid AndroidManifest.xml."
+        "Не удалось извлечь имя пакета из APK. "
+        "Убедитесь, что файл APK содержит корректный AndroidManifest.xml."
     )
+
+
+@router.get(
+    "/recent",
+    response_model=list[AppUploadResponse],
+    dependencies=[Depends(require_permission("runs.create"))],
+)
+async def list_recent_uploads(
+    _user: Annotated[User, Depends(current_active_user)],
+) -> list[AppUploadResponse]:
+    """Return deduplicated recently uploaded builds (newest per bundle_id first)
+    so operators can launch large SuperApp builds in 1 click without re-uploading."""
+    uploads_root = Path(settings.app_uploads_dir).resolve()
+    if not uploads_root.exists():
+        return []
+
+    def _scan() -> list[tuple[float, AppUploadResponse]]:
+        found: list[tuple[float, AppUploadResponse]] = []
+        for meta_file in uploads_root.glob("*/meta.json"):
+            try:
+                data = json.loads(meta_file.read_text())
+                rel = data.get("app_relative_path") or ""
+                if not rel or not (uploads_root / rel).exists():
+                    continue
+                mtime = meta_file.stat().st_mtime
+                found.append((
+                    mtime,
+                    AppUploadResponse(
+                        upload_id=str(data["upload_id"]),
+                        bundle_id=str(data["bundle_id"]),
+                        app_name=str(data.get("app_name") or data["bundle_id"]),
+                        platform=str(data.get("platform") or "ios"),
+                    ),
+                ))
+            except Exception:
+                continue
+        found.sort(key=lambda x: x[0], reverse=True)
+        seen_bundles: set[tuple[str, str]] = set()
+        unique: list[tuple[float, AppUploadResponse]] = []
+        for mt, item in found:
+            key = (item.platform, item.bundle_id)
+            if key in seen_bundles:
+                continue
+            seen_bundles.add(key)
+            unique.append((mt, item))
+        return unique[:20]
+
+    items = await asyncio.to_thread(_scan)
+    return [it for _, it in items]
 
 
 @router.post(
@@ -147,7 +246,7 @@ async def upload_app(
     reference this file.
     """
     if not file.filename:
-        raise HTTPException(400, "No filename provided")
+        raise HTTPException(400, "Имя файла не указано")
 
     # PER-106 #6: the client-supplied multipart filename was used
     # directly as ``upload_dir / file.filename``. A crafted name like
@@ -161,61 +260,53 @@ async def upload_app(
     #      after pathlib resolves any remaining "." / ".." tokens.
     safe_name = Path(file.filename).name  # strips directory components
     if not safe_name or safe_name in (".", ".."):
-        raise HTTPException(400, "Invalid filename")
+        raise HTTPException(400, "Недопустимое имя файла")
     if any(ord(c) < 32 for c in safe_name) or "/" in safe_name or "\\" in safe_name:
-        raise HTTPException(400, "Invalid filename — control characters or separators")
+        raise HTTPException(400, "Недопустимое имя файла: управляющие символы или разделители пути")
 
     ext = Path(safe_name).suffix.lower()
     if ext not in ALLOWED_EXTENSIONS:
         raise HTTPException(
             400,
-            f"Unsupported file type '{ext}'. Allowed: {', '.join(sorted(ALLOWED_EXTENSIONS))}",
-        )
-
-    # PER-106 #1: the worker has an AndroidEmulatorManager that can
-    # boot an emulator, but it then instantiates AXeExplorerClient
-    # (iOS-only — uses ``xcrun simctl``). An .apk upload would create
-    # a run that the worker cannot execute correctly. Refuse the
-    # upload here with a clear message until an Android controller
-    # is implemented. Removing the option from the dropdown is paired
-    # with a frontend change.
-    if ext == ".apk":
-        raise HTTPException(
-            400,
-            "Android (.apk) is not yet supported end-to-end. The worker "
-            "can boot an Android emulator but the UI driver is iOS-only "
-            "(AXe via xcrun simctl). Upload .app.zip or .ipa for iOS, "
-            "or wait for the Android controller (PER-106 #1) to ship.",
-        )
-
-    # Read entire file into memory for size check
-    content = await file.read()
-    if len(content) > settings.app_max_upload_bytes:
-        raise HTTPException(
-            413,
-            f"File too large ({len(content)} bytes). Maximum: {settings.app_max_upload_bytes}.",
+            f"Неподдерживаемый формат файла «{ext}». Допустимые форматы: {', '.join(sorted(ALLOWED_EXTENSIONS))}",
         )
 
     upload_id = str(uuid4())
     uploads_root = Path(settings.app_uploads_dir).resolve()
     upload_dir = uploads_root / upload_id
-    # mkdir is synchronous but cheap (one stat + one mkdir syscall) —
-    # not worth the to_thread overhead.
     upload_dir.mkdir(parents=True, exist_ok=True)
 
     raw_path = (upload_dir / safe_name).resolve()
-    # Defence in depth — even though safe_name is already a basename
-    # and upload_dir is uniquely per-upload, double-check the final
-    # path doesn't escape the configured uploads root. ``resolve()``
-    # follows any sneaky symlinks too.
     try:
         raw_path.relative_to(uploads_root)
     except ValueError:
-        raise HTTPException(400, "Invalid filename — path escapes uploads root")
-    # PER-47: write_bytes is sync I/O — for an 8MB build it stalls the
-    # event loop ~50ms+, blocking parallel WebSocket frames and run
-    # polling. Punt to the default thread pool.
-    await asyncio.to_thread(raw_path.write_bytes, content)
+        raise HTTPException(400, "Недопустимое имя файла: выход за пределы каталога загрузок")
+
+    # Stream multipart upload directly to disk in 4 MB chunks so 500 MB+
+    # SuperApp archives don't spike container memory.
+    total_bytes = 0
+    chunk_size = 4 * 1024 * 1024
+    try:
+        with open(raw_path, "wb") as out_fh:
+            while True:
+                chunk = await file.read(chunk_size)
+                if not chunk:
+                    break
+                total_bytes += len(chunk)
+                if total_bytes > settings.app_max_upload_bytes:
+                    out_fh.close()
+                    await asyncio.to_thread(shutil.rmtree, upload_dir, ignore_errors=True)
+                    max_mb = settings.app_max_upload_bytes // (1024 * 1024)
+                    raise HTTPException(
+                        413,
+                        f"Файл слишком большой ({total_bytes // (1024 * 1024)} МБ). Максимум: {max_mb} МБ.",
+                    )
+                await asyncio.to_thread(out_fh.write, chunk)
+    except HTTPException:
+        raise
+    except Exception as exc:
+        await asyncio.to_thread(shutil.rmtree, upload_dir, ignore_errors=True)
+        raise HTTPException(400, f"Не удалось прочитать загружаемый файл: {exc}") from exc
 
     try:
         if ext == ".apk":
@@ -241,8 +332,8 @@ async def upload_app(
             if app_bundle is None:
                 raise HTTPException(
                     400,
-                    "No .app bundle with Info.plist found inside the archive. "
-                    "For iOS Simulator builds, zip the .app directory directly.",
+                    "В архиве не найден пакет .app с Info.plist. "
+                    "Для сборок iOS Simulator упакуйте каталог .app напрямую в ZIP.",
                 )
 
             # plistlib.load is sync file I/O + parser — short but counts.
@@ -258,6 +349,8 @@ async def upload_app(
             await asyncio.to_thread(
                 shutil.move, str(app_bundle), str(final_app_path)
             )
+            await asyncio.to_thread(shutil.rmtree, extract_dir, ignore_errors=True)
+            await asyncio.to_thread(raw_path.unlink, missing_ok=True)
 
             app_relative_path = f"{upload_id}/{app_bundle.name}"
             platform = "ios"
@@ -298,5 +391,5 @@ async def upload_app(
         logger.exception("App upload failed: %s", exc)
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail=f"Failed to process app file: {exc}",
+            detail=f"Не удалось обработать файл сборки: {exc}",
         ) from exc

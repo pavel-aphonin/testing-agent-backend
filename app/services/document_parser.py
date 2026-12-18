@@ -86,7 +86,7 @@ def _parse_pdf(data: bytes) -> str:
                 pages.append(text)
         return "\n\n".join(pages)
     except ImportError:
-        raise ValueError("PDF parsing requires PyPDF2. Install: pip install PyPDF2")
+        raise ValueError("Для чтения PDF не установлена библиотека PyPDF2")
     except Exception as e:
         raise ValueError(f"Не удалось прочитать PDF: {e}")
 
@@ -104,7 +104,7 @@ def _parse_docx(data: bytes) -> str:
                     paragraphs.append(" | ".join(cells))
         return "\n\n".join(paragraphs)
     except ImportError:
-        raise ValueError("DOCX parsing requires python-docx. Install: pip install python-docx")
+        raise ValueError("Для чтения DOCX не установлена библиотека python-docx")
     except Exception as e:
         raise ValueError(f"Не удалось прочитать DOCX: {e}")
 
@@ -123,7 +123,7 @@ def _parse_xlsx(data: bytes) -> str:
                     lines.append(" | ".join(cells))
         return "\n".join(lines)
     except ImportError:
-        raise ValueError("XLSX parsing requires openpyxl. Install: pip install openpyxl")
+        raise ValueError("Для чтения XLSX не установлена библиотека openpyxl")
     except Exception as e:
         raise ValueError(f"Не удалось прочитать XLSX: {e}")
 
@@ -145,7 +145,7 @@ def _parse_pptx(data: bytes) -> str:
                 slides.append(f"--- Слайд {i} ---\n" + "\n".join(texts))
         return "\n\n".join(slides)
     except ImportError:
-        raise ValueError("PPTX parsing requires python-pptx. Install: pip install python-pptx")
+        raise ValueError("Для чтения PPTX не установлена библиотека python-pptx")
     except Exception as e:
         raise ValueError(f"Не удалось прочитать PPTX: {e}")
 
@@ -165,7 +165,7 @@ def _parse_odt(data: bytes) -> str:
                 paragraphs.append(text.strip())
         return "\n\n".join(paragraphs)
     except ImportError:
-        raise ValueError("ODT parsing requires odfpy. Install: pip install odfpy")
+        raise ValueError("Для чтения ODT не установлена библиотека odfpy")
     except Exception as e:
         raise ValueError(f"Не удалось прочитать ODT: {e}")
 

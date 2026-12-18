@@ -45,7 +45,7 @@ class AgentSettings(Base):
 
     # UI preference: interface language. One of: "en", "ru".
     language: Mapped[str] = mapped_column(
-        String(10), default="en", nullable=False
+        String(10), default="ru", nullable=False
     )
 
     # LLM role assignments — which model serves which purpose

@@ -7,12 +7,13 @@ from __future__ import annotations
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Request, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.users import current_active_user, require_permission
 from app.db import get_async_session
+from app.i18n_content import localize_notification_type_dict, pick_request_lang
 from app.models.notification_type import (
     NotificationType,
     WorkspaceNotificationSetting,
@@ -35,15 +36,22 @@ ws_router = APIRouter(prefix="/api/workspaces", tags=["workspace-notification-se
 
 @types_router.get("", response_model=list[NotificationTypeRead])
 async def list_types(
+    request: Request,
     _user: Annotated[User, Depends(current_active_user)],
     session: Annotated[AsyncSession, Depends(get_async_session)],
-) -> list[NotificationType]:
+) -> list[dict]:
     """Open to all authenticated users — frontend needs this to render
     the bell dropdown with correct icons/colors."""
+    lang = pick_request_lang(request)
     result = await session.execute(
         select(NotificationType).order_by(NotificationType.name)
     )
-    return list(result.scalars().all())
+    return [
+        localize_notification_type_dict(
+            NotificationTypeRead.model_validate(row).model_dump(), lang
+        )
+        for row in result.scalars().all()
+    ]
 
 
 @types_router.post("", response_model=NotificationTypeRead, status_code=201)
@@ -56,12 +64,12 @@ async def create_type(
         select(NotificationType).where(NotificationType.code == payload.code)
     )
     if exists.scalar_one_or_none():
-        raise HTTPException(409, "Type with this code already exists")
+        raise HTTPException(409, "Тип уведомления с таким кодом уже существует")
 
     if payload.parent_id:
         parent = await session.get(NotificationType, payload.parent_id)
         if parent is None:
-            raise HTTPException(404, "Parent not found")
+            raise HTTPException(404, "Родительская группа не найдена")
 
     t = NotificationType(
         code=payload.code,
@@ -89,7 +97,7 @@ async def update_type(
 ) -> NotificationType:
     t = await session.get(NotificationType, type_id)
     if t is None:
-        raise HTTPException(404, "Type not found")
+        raise HTTPException(404, "Тип уведомления не найден")
 
     if payload.name is not None:
         t.name = payload.name
@@ -103,13 +111,13 @@ async def update_type(
         t.template = payload.template
     if payload.parent_id is not None:
         if payload.parent_id == t.id:
-            raise HTTPException(400, "Cannot be own parent")
+            raise HTTPException(400, "Запись не может быть родителем для самой себя")
         cursor_id = payload.parent_id
         for _ in range(100):
             if cursor_id is None:
                 break
             if cursor_id == t.id:
-                raise HTTPException(400, "Cycle detected")
+                raise HTTPException(400, "Обнаружен цикл в иерархии")
             cursor = await session.get(NotificationType, cursor_id)
             if cursor is None:
                 break
@@ -129,9 +137,9 @@ async def delete_type(
 ) -> None:
     t = await session.get(NotificationType, type_id)
     if t is None:
-        raise HTTPException(404, "Type not found")
+        raise HTTPException(404, "Тип уведомления не найден")
     if t.is_system:
-        raise HTTPException(400, "System notification types cannot be deleted")
+        raise HTTPException(400, "Системные типы уведомлений нельзя удалить")
     await session.delete(t)
     await session.commit()
 
@@ -151,7 +159,10 @@ async def _check_can_edit_ws(
     )
     member = res.scalar_one_or_none()
     if member is None or member.role not in (WsRole.MODERATOR.value, WsRole.OWNER.value):
-        raise HTTPException(403, "Requires moderator or owner role in workspace")
+        raise HTTPException(
+            403,
+            "Требуется роль владельца или модератора рабочего пространства",
+        )
 
 
 async def _check_can_view_ws(
@@ -166,7 +177,7 @@ async def _check_can_view_ws(
         )
     )
     if res.scalar_one_or_none() is None:
-        raise HTTPException(403, "Not a member of this workspace")
+        raise HTTPException(403, "Вы не состоите в этом рабочем пространстве")
 
 
 @ws_router.get("/{ws_id}/notification-settings", response_model=list[WorkspaceNotificationSettingRead])
@@ -195,7 +206,7 @@ async def upsert_setting(
 
     t = await session.get(NotificationType, payload.notification_type_id)
     if t is None:
-        raise HTTPException(404, "Notification type not found")
+        raise HTTPException(404, "Тип уведомления не найден")
 
     res = await session.execute(
         select(WorkspaceNotificationSetting).where(

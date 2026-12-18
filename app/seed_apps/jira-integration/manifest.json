@@ -3,6 +3,7 @@
   "version": "1.0.0",
   "name": "Jira интеграция",
   "description": "Автоматически заводит баги в Jira из найденных агентом дефектов. Позволяет вручную создать issue из результатов запуска. Поддерживает Jira Cloud и Server.",
+  "changelog": "**Интеграция с Jira Cloud и Jira Server.**\n\n- Автоматическое создание задач по найденным дефектам выбранных приоритетов (`defect.created`)\n- Кнопка ручного заведения задачи прямо со страницы результатов прогона (`run_actions`)\n- Гибкое сопоставление приоритетов справочника Маркова с приоритетами проекта Jira",
   "category": "integration",
   "author": "Alfa Bank / Markov team",
   "permissions_required": ["defects.view", "runs.view"],

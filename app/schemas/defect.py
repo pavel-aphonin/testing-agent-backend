@@ -37,6 +37,8 @@ class DefectRead(BaseModel):
     priority: DefectRefRead
     severity: DefectRefRead
     kind: str
+    status: str = "open"
+    status_ref: DefectRefRead | None = None
     title: str
     description: str
     screenshot_path: str | None
@@ -66,9 +68,18 @@ class DefectCreate(BaseModel):
     screen_id_hash: str | None = Field(default=None, max_length=64)
     screen_name: str | None = Field(default=None, max_length=500)
     priority_code: str = Field(default="medium", max_length=50)
+    priority: str | None = Field(default=None, max_length=50)
     severity_code: str = Field(default="major", max_length=50)
+    severity: str | None = Field(default=None, max_length=50)
     kind: str = Field(default="functional")
     title: str = Field(min_length=1, max_length=500)
     description: str = Field(min_length=1)
     screenshot_path: str | None = None
     llm_analysis_json: dict | None = None
+
+
+class DefectTriageUpdate(BaseModel):
+    """QA triage PATCH payload for updating status and/or external ticket ID."""
+
+    status: str | None = Field(default=None, max_length=50)
+    external_ticket_id: str | None = Field(default=None, max_length=100)

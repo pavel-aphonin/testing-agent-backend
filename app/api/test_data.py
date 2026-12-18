@@ -96,7 +96,7 @@ async def update_test_data(
     )
     entry = result.scalar_one_or_none()
     if entry is None:
-        raise HTTPException(status_code=404, detail="Test data entry not found")
+        raise HTTPException(status_code=404, detail="Запись тестовых данных не найдена")
 
     # PER-106 #2: enforce workspace ownership on update — both the
     # existing entry's workspace and the new one if the patch tries
@@ -130,7 +130,7 @@ async def delete_test_data(
     )
     entry = result.scalar_one_or_none()
     if entry is None:
-        raise HTTPException(status_code=404, detail="Test data entry not found")
+        raise HTTPException(status_code=404, detail="Запись тестовых данных не найдена")
     # PER-106 #2: enforce workspace membership on delete.
     from app.auth.users import require_workspace_membership
     await require_workspace_membership(session, user, entry.workspace_id)

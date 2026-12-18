@@ -105,7 +105,7 @@ async def mark_read(
     )
     notif = result.scalar_one_or_none()
     if notif is None:
-        raise HTTPException(404, "Notification not found")
+        raise HTTPException(404, "Уведомление не найдено")
     notif.is_read = True
     await session.commit()
 
@@ -141,7 +141,10 @@ async def _check_can_invite(
     if member is None or member.role not in (
         WsRole.MODERATOR.value, WsRole.OWNER.value
     ):
-        raise HTTPException(403, "Requires moderator or owner role in this workspace")
+        raise HTTPException(
+            403,
+            "Требуется роль владельца или модератора рабочего пространства",
+        )
 
 
 @inv_router.post("", response_model=InvitationRead, status_code=201)
@@ -153,10 +156,10 @@ async def create_invitation(
     """Send an invitation. Creates a notification for the invitee."""
     ws = await session.get(Workspace, payload.workspace_id)
     if ws is None or ws.is_archived:
-        raise HTTPException(404, "Workspace not found")
+        raise HTTPException(404, "Рабочее пространство не найдено")
     invitee = await session.get(User, payload.invitee_user_id)
     if invitee is None:
-        raise HTTPException(404, "Invitee not found")
+        raise HTTPException(404, "Приглашаемый пользователь не найден")
     await _check_can_invite(payload.workspace_id, user, session)
 
     # Already a member?
@@ -167,7 +170,10 @@ async def create_invitation(
         )
     )
     if existing.scalar_one_or_none():
-        raise HTTPException(409, "User is already a member")
+        raise HTTPException(
+            409,
+            "Пользователь уже является участником пространства",
+        )
 
     # Pending invite already exists?
     existing_inv = await session.execute(
@@ -178,7 +184,7 @@ async def create_invitation(
         )
     )
     if existing_inv.scalar_one_or_none():
-        raise HTTPException(409, "Pending invitation already exists")
+        raise HTTPException(409, "Активное приглашение уже отправлено этому пользователю")
 
     valid_roles = {WsRole.MEMBER.value, WsRole.MODERATOR.value}
     role = payload.role if payload.role in valid_roles else WsRole.MEMBER.value
@@ -193,11 +199,12 @@ async def create_invitation(
     await session.flush()
 
     # Create notification for the invitee
+    role_ru = "модератор" if role == WsRole.MODERATOR.value else "участник"
     notif = Notification(
         user_id=payload.invitee_user_id,
         type="workspace_invite",
         title=f"Приглашение в «{ws.name}»",
-        body=f"{user.email} приглашает вас как {role}",
+        body=f"{user.email} приглашает вас в роли «{role_ru}»",
         payload={
             "invitation_id": str(inv.id),
             "workspace_id": str(ws.id),
@@ -262,11 +269,12 @@ async def accept_invitation(
 ) -> dict:
     inv = await session.get(WorkspaceInvitation, inv_id)
     if inv is None:
-        raise HTTPException(404, "Invitation not found")
+        raise HTTPException(404, "Приглашение не найдено")
     if inv.invitee_user_id != user.id:
-        raise HTTPException(403, "Not your invitation")
+        raise HTTPException(403, "Это приглашение предназначено другому пользователю")
     if inv.status != "pending":
-        raise HTTPException(400, f"Invitation is already {inv.status}")
+        st_ru = {"accepted": "принято", "declined": "отклонено"}.get(inv.status, inv.status)
+        raise HTTPException(400, f"Приглашение уже {st_ru}")
 
     # Enforce max_members
     from app.api.workspaces import _check_member_limit
@@ -293,11 +301,12 @@ async def decline_invitation(
 ) -> dict:
     inv = await session.get(WorkspaceInvitation, inv_id)
     if inv is None:
-        raise HTTPException(404, "Invitation not found")
+        raise HTTPException(404, "Приглашение не найдено")
     if inv.invitee_user_id != user.id:
-        raise HTTPException(403, "Not your invitation")
+        raise HTTPException(403, "Это приглашение предназначено другому пользователю")
     if inv.status != "pending":
-        raise HTTPException(400, f"Invitation is already {inv.status}")
+        st_ru = {"accepted": "принято", "declined": "отклонено"}.get(inv.status, inv.status)
+        raise HTTPException(400, f"Приглашение уже {st_ru}")
 
     inv.status = "declined"
     inv.responded_at = datetime.now(timezone.utc)

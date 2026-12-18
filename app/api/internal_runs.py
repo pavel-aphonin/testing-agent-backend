@@ -63,6 +63,7 @@ async def claim_next_pending_run(
         .where(Run.status == RunStatus.PENDING.value)
         .order_by(Run.created_at.asc())
         .limit(1)
+        .with_for_update(skip_locked=True)
     )
     run = result.scalar_one_or_none()
     if run is None:
@@ -83,27 +84,44 @@ async def claim_next_pending_run(
         },
     )
 
-    # Load test data entries — the agent uses these to fill form fields.
-    # SCOPED to the run's workspace: previously this query returned every
-    # workspace's keys, which both leaked credentials across tenants and
-    # made same-named keys (e.g. "password") collide in unpredictable
-    # order. We also ORDER BY created_at DESC + dict-build so within one
-    # workspace the freshest value wins on duplicate keys (UI doesn't
-    # currently enforce uniqueness; that's a separate cleanup).
+    # Load ONLY the test data entries explicitly granted for this run
+    # (always scoped to ``run.workspace_id`` so credentials never leak
+    # across workspaces). ``run.test_data_ids == []`` means the user left
+    # all vault entries unchecked → agent receives ``{}``. Legacy runs
+    # created before ``test_data_ids`` existed (``None``) retain the
+    # previous workspace-scoped behaviour.
     from app.models.test_data import TestData
-    td_rows = (
-        await session.execute(
-            select(TestData.key, TestData.value)
-            .where(TestData.workspace_id == run.workspace_id)
-            .order_by(TestData.created_at.desc())
-        )
-    ).all()
-    # Dict comprehension iterates in order — earlier (newer) wins, since
-    # later entries with the same key would just overwrite. Reverse the
-    # iteration to keep the newest first by walking explicitly.
     test_data: dict[str, str] = {}
-    for key, value in td_rows:
-        test_data.setdefault(key, value)
+    if run.test_data_ids is not None:
+        selected_uuids: list[UUID] = []
+        for raw_tid in run.test_data_ids:
+            try:
+                selected_uuids.append(UUID(str(raw_tid)))
+            except (ValueError, TypeError):
+                continue
+        if selected_uuids:
+            td_rows = (
+                await session.execute(
+                    select(TestData.key, TestData.value)
+                    .where(
+                        TestData.workspace_id == run.workspace_id,
+                        TestData.id.in_(selected_uuids),
+                    )
+                    .order_by(TestData.created_at.desc())
+                )
+            ).all()
+            for key, value in td_rows:
+                test_data.setdefault(key, value)
+    else:
+        td_rows = (
+            await session.execute(
+                select(TestData.key, TestData.value)
+                .where(TestData.workspace_id == run.workspace_id)
+                .order_by(TestData.created_at.desc())
+            )
+        ).all()
+        for key, value in td_rows:
+            test_data.setdefault(key, value)
 
     # PER-111 v2: ship the enabled action types with their
     # arguments_schema so the worker can build response_format
@@ -336,6 +354,7 @@ async def claim_next_pending_run(
         platform=run.platform,
         mode=run.mode,
         max_steps=run.max_steps,
+        parallel_workers=getattr(run, "parallel_workers", 1) or 1,
         c_puct=run.c_puct,
         rollout_depth=run.rollout_depth,
         llm_model_name=llm_model_name,
@@ -347,6 +366,12 @@ async def claim_next_pending_run(
         # instead of creating fresh. Mutually exclusive with the
         # device_type/os_version path above (worker checks).
         baseline_udid=run.baseline_udid,
+        save_baseline_name=getattr(run, "save_baseline_name", None),
+        auth_scenario_id=(
+            str(run.auth_scenario_id)
+            if getattr(run, "auth_scenario_id", None) is not None
+            else None
+        ),
         # PER-163 retry: per-model screenshot resize ceiling.
         screenshot_max_dim=screenshot_max_dim,
         # Test data for the agent to use when filling forms
@@ -495,15 +520,18 @@ async def post_run_event(
             screen = Screen(
                 run_id=run.id,
                 screen_id_hash=event.screen_id_hash,
-                name=event.screen_name or "(unnamed)",
+                name=event.screen_name or "Без названия",
                 visit_count=1,
                 screenshot_path=saved_screenshot_path,
+                elements_json=event.elements_json,
             )
             session.add(screen)
         else:
             screen.visit_count += 1
             if saved_screenshot_path:
                 screen.screenshot_path = saved_screenshot_path
+            if event.elements_json and not screen.elements_json:
+                screen.elements_json = event.elements_json
             # If the screen was first seen before its name could be derived
             # (e.g. app still loading) and we now have a better name, upgrade
             # it. We only overwrite known-placeholder names so a real heading
@@ -574,7 +602,11 @@ async def post_run_event(
             "type": event.type,
             "step_idx": event.step_idx,
             "timestamp": timestamp.isoformat(),
-            "new_status": event.new_status,
+            "new_status": (
+                RunStatus.FAILED.value
+                if event.type == "error" and not event.new_status
+                else event.new_status
+            ),
             "screen_id_hash": event.screen_id_hash,
             "screen_name": event.screen_name,
             # is_new lets the UI suppress duplicate "Обнаружил новый экран"

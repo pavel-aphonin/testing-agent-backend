@@ -16,13 +16,18 @@ from datetime import datetime, timedelta, timezone
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.users import current_active_user, require_permission
 from app.db import get_async_session
+from app.i18n_content import (
+    HELP_SECTION_LABELS_EN,
+    localize_help_article_dict,
+    pick_request_lang,
+)
 from app.models.help import (
     FeedbackKind,
     FeedbackStatus,
@@ -109,9 +114,18 @@ class FeedbackUpdate(BaseModel):
 
 
 @router.get("/sections", response_model=list[HelpSectionInfo])
-async def list_sections() -> list[dict]:
+async def list_sections(request: Request) -> list[dict]:
+    lang = pick_request_lang(request)
     return [
-        {"key": key, "label": label, "icon": icon}
+        {
+            "key": key,
+            "label": (
+                HELP_SECTION_LABELS_EN.get(key, label)
+                if lang == "en"
+                else label
+            ),
+            "icon": icon,
+        }
         for key, (label, icon) in SECTION_LABELS.items()
     ]
 
@@ -119,17 +133,29 @@ async def list_sections() -> list[dict]:
 # ── Articles ─────────────────────────────────────────────────────────────────
 
 
+def _article_to_list_dict(article: HelpArticle, lang: str) -> dict:
+    base = HelpArticleList.model_validate(article).model_dump()
+    return localize_help_article_dict(base, lang)
+
+
+def _article_to_full_dict(article: HelpArticle, lang: str) -> dict:
+    base = HelpArticleFull.model_validate(article).model_dump()
+    return localize_help_article_dict(base, lang)
+
+
 @router.get("/articles", response_model=list[HelpArticleList])
 async def list_articles(
+    request: Request,
     _user: Annotated[User, Depends(current_active_user)],
     session: Annotated[AsyncSession, Depends(get_async_session)],
     section: str | None = Query(None, description="Filter by section key"),
     q: str | None = Query(None, description="Search by title or body substring"),
-) -> list[HelpArticle]:
+) -> list[dict]:
+    lang = pick_request_lang(request)
     stmt = select(HelpArticle)
     if section:
         stmt = stmt.where(HelpArticle.section == section)
-    if q:
+    if q and lang != "en":
         needle = f"%{q.strip()}%"
         stmt = stmt.where(
             or_(
@@ -140,32 +166,56 @@ async def list_articles(
         )
     stmt = stmt.order_by(HelpArticle.section, HelpArticle.sort_order, HelpArticle.title)
     r = await session.execute(stmt)
-    return list(r.scalars().all())
+    rows = list(r.scalars().all())
+    if q and lang == "en":
+        needle_l = q.strip().lower()
+        filtered: list[dict] = []
+        for row in rows:
+            full_en = _article_to_full_dict(row, "en")
+            haystack = " ".join(
+                [
+                    str(full_en.get("title") or ""),
+                    str(full_en.get("excerpt") or ""),
+                    str(full_en.get("body_md") or ""),
+                    str(row.title or ""),
+                    str(row.excerpt or ""),
+                    str(row.body_md or ""),
+                ]
+            ).lower()
+            if needle_l in haystack:
+                full_en.pop("body_md", None)
+                filtered.append(full_en)
+        return filtered
+    return [_article_to_list_dict(row, lang) for row in rows]
 
 
 @router.get("/articles/popular", response_model=list[HelpArticleList])
 async def popular_articles(
+    request: Request,
     _user: Annotated[User, Depends(current_active_user)],
     session: Annotated[AsyncSession, Depends(get_async_session)],
     limit: int = 6,
-) -> list[HelpArticle]:
+) -> list[dict]:
     """Top-N by ``views_28d``. We fall back to ``sort_order`` when two
     articles have the same view count so the list is stable."""
+    lang = pick_request_lang(request)
     stmt = (
         select(HelpArticle)
         .order_by(HelpArticle.views_28d.desc(), HelpArticle.sort_order)
         .limit(max(1, min(limit, 20)))
     )
     r = await session.execute(stmt)
-    return list(r.scalars().all())
+    return [_article_to_list_dict(row, lang) for row in r.scalars().all()]
 
 
 @router.get("/articles/{slug}", response_model=HelpArticleFull)
 async def get_article(
     slug: str,
+    request: Request,
     user: Annotated[User, Depends(current_active_user)],
     session: Annotated[AsyncSession, Depends(get_async_session)],
-) -> HelpArticle:
+) -> dict:
+    lang = pick_request_lang(request)
     r = await session.execute(
         select(HelpArticle).where(HelpArticle.slug == slug)
     )
@@ -173,10 +223,6 @@ async def get_article(
     if article is None:
         raise HTTPException(404, "Статья не найдена")
 
-    # Record the view — every fetch counts as one. The 28-day cache is
-    # refreshed opportunistically here: we recount views from the last
-    # 28 days and write the number back. Cheap: ~1 query per article
-    # fetch and the result fits in an integer.
     session.add(HelpArticleView(article_id=article.id, user_id=user.id))
     await session.flush()
     cutoff = datetime.now(timezone.utc) - timedelta(days=28)
@@ -189,7 +235,7 @@ async def get_article(
     article.views_28d = int(count_q.scalar() or 0)
     await session.commit()
     await session.refresh(article)
-    return article
+    return _article_to_full_dict(article, lang)
 
 
 # ── Feedback ─────────────────────────────────────────────────────────────────

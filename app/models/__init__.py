@@ -10,6 +10,7 @@ from app.models.app_package import (
     AppReview,
 )
 from app.models.attribute import Attribute, AttributeValue
+from app.models.baseline_snapshot import BaselineSnapshot
 from app.models.branding import BRANDING_SINGLETON_ID, SystemBranding
 from app.models.custom_dictionary import (
     CustomDictionary,
@@ -52,9 +53,16 @@ from app.models.notification_type import NotificationType, WorkspaceNotification
 from app.models.release_note import ReleaseNote, ReleaseNoteDismissal
 from app.models.reference import (
     RefActionType,
+    RefAppCategory,
+    RefAppStatus,
+    RefDefectKind,
+    RefDefectStatus,
     RefDeviceType,
+    RefExplorationMode,
+    RefLlmProvider,
     RefOsVersion,
     RefPlatform,
+    RefRunStatus,
     RefTestDataType,
     WorkspaceActionSetting,
 )
@@ -78,6 +86,7 @@ __all__ = [
     "AppReview",
     "Attribute",
     "AttributeValue",
+    "BaselineSnapshot",
     "BRANDING_SINGLETON_ID",
     "SystemBranding",
     "CustomDictionary",
@@ -99,6 +108,18 @@ __all__ = [
     "ModuleRole",
     "Notification",
     "NotificationType",
+    "RefActionType",
+    "RefAppCategory",
+    "RefAppStatus",
+    "RefDefectKind",
+    "RefDefectStatus",
+    "RefDeviceType",
+    "RefExplorationMode",
+    "RefLlmProvider",
+    "RefOsVersion",
+    "RefPlatform",
+    "RefRunStatus",
+    "RefTestDataType",
     "Role",
     "WorkspaceNotificationSetting",
     "Run",

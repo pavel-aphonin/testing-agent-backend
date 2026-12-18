@@ -88,8 +88,8 @@ async def upsert_assignment(
     if assignment is None:
         raise HTTPException(
             500,
-            f"Module role {role.value} is declared in code but not seeded "
-            f"in module_assignments. Re-run alembic upgrade head.",
+            f"Роль модуля {role.value} не инициализирована в базе данных. "
+            f"Выполните миграции базы данных.",
         )
 
     if payload.llm_model_id is not None:
@@ -97,18 +97,18 @@ async def upsert_assignment(
         # declares supported_roles) actually supports this role.
         target = await session.get(LLMModel, payload.llm_model_id)
         if target is None:
-            raise HTTPException(404, "LLM model not found")
+            raise HTTPException(404, "Модель LLM не найдена")
         if not target.is_active:
             raise HTTPException(
-                400, "Cannot assign a disabled model — re-enable it first."
+                400, "Нельзя назначить отключённую модель — сначала включите её."
             )
         # Empty supported_roles → legacy/general-purpose, allowed
         # for any role. Non-empty + role not in list → reject.
         if target.supported_roles and role.value not in target.supported_roles:
             raise HTTPException(
                 400,
-                f"Model '{target.name}' does not declare support for "
-                f"role {role.value}. Declared: {sorted(target.supported_roles)}.",
+                f"Модель «{target.name}» не поддерживает роль {role.value}. "
+                f"Поддерживаемые роли: {', '.join(sorted(target.supported_roles))}.",
             )
 
     assignment.llm_model_id = payload.llm_model_id

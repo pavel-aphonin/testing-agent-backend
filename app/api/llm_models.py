@@ -22,7 +22,7 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.auth.users import require_admin, require_permission
+from app.auth.users import require_permission
 from app.db import get_async_session
 from app.llm_swap import regenerate_swap_config
 from app.models.llm_model import LLMModel
@@ -59,7 +59,7 @@ public_router = APIRouter(prefix="/api/models", tags=["models"])
 
 @admin_router.get("", response_model=list[LLMModelRead])
 async def list_all_models(
-    _admin: Annotated[User, Depends(require_admin)],
+    _user: Annotated[User, Depends(require_permission("models.view"))],
     session: Annotated[AsyncSession, Depends(get_async_session)],
 ) -> list[LLMModel]:
     result = await session.execute(select(LLMModel).order_by(LLMModel.name))
@@ -73,7 +73,7 @@ async def list_all_models(
 )
 async def create_model(
     payload: LLMModelCreate,
-    admin: Annotated[User, Depends(require_admin)],
+    user: Annotated[User, Depends(require_permission("models.create"))],
     session: Annotated[AsyncSession, Depends(get_async_session)],
 ) -> LLMModel:
     model = LLMModel(
@@ -91,7 +91,7 @@ async def create_model(
         default_top_p=payload.default_top_p,
         is_active=payload.is_active,
         notes=payload.notes,
-        uploaded_by_user_id=admin.id,
+        uploaded_by_user_id=user.id,
     )
     session.add(model)
     try:
@@ -100,7 +100,7 @@ async def create_model(
         await session.rollback()
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
-            detail="A model with this name already exists",
+            detail="Модель с таким названием уже существует",
         ) from exc
     await session.refresh(model)
     await _regenerate_swap_safely(session)
@@ -110,13 +110,13 @@ async def create_model(
 @admin_router.get("/{model_id}", response_model=LLMModelRead)
 async def get_model(
     model_id: UUID,
-    _admin: Annotated[User, Depends(require_admin)],
+    _user: Annotated[User, Depends(require_permission("models.view"))],
     session: Annotated[AsyncSession, Depends(get_async_session)],
 ) -> LLMModel:
     result = await session.execute(select(LLMModel).where(LLMModel.id == model_id))
     model = result.scalar_one_or_none()
     if model is None:
-        raise HTTPException(status_code=404, detail="Model not found")
+        raise HTTPException(status_code=404, detail="Модель не найдена")
     return model
 
 
@@ -124,13 +124,13 @@ async def get_model(
 async def update_model(
     model_id: UUID,
     payload: LLMModelUpdate,
-    _admin: Annotated[User, Depends(require_admin)],
+    _user: Annotated[User, Depends(require_permission("models.edit"))],
     session: Annotated[AsyncSession, Depends(get_async_session)],
 ) -> LLMModel:
     result = await session.execute(select(LLMModel).where(LLMModel.id == model_id))
     model = result.scalar_one_or_none()
     if model is None:
-        raise HTTPException(status_code=404, detail="Model not found")
+        raise HTTPException(status_code=404, detail="Модель не найдена")
 
     # Apply only the fields that were actually provided.
     update_data = payload.model_dump(exclude_unset=True)
@@ -146,13 +146,13 @@ async def update_model(
 @admin_router.delete("/{model_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def delete_model(
     model_id: UUID,
-    _admin: Annotated[User, Depends(require_admin)],
+    _user: Annotated[User, Depends(require_permission("models.delete"))],
     session: Annotated[AsyncSession, Depends(get_async_session)],
 ) -> None:
     result = await session.execute(select(LLMModel).where(LLMModel.id == model_id))
     model = result.scalar_one_or_none()
     if model is None:
-        raise HTTPException(status_code=404, detail="Model not found")
+        raise HTTPException(status_code=404, detail="Модель не найдена")
     await session.delete(model)
     await session.commit()
     await _regenerate_swap_safely(session)

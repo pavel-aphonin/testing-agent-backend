@@ -18,13 +18,14 @@ from datetime import datetime
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.users import current_active_user, require_permission
 from app.db import get_async_session
+from app.i18n_content import localize_release_note_fields, pick_request_lang
 from app.models.release_note import ReleaseNote, ReleaseNoteDismissal
 from app.models.user import User
 
@@ -52,8 +53,9 @@ class ReleaseNoteFull(ReleaseNoteSummary):
 
 
 class ReleaseNoteWithStatus(ReleaseNoteSummary):
-    """Summary + whether the *current user* has dismissed it."""
+    """Summary + markdown body + whether the *current user* has dismissed it."""
 
+    body_md: str = ""
     dismissed: bool = False
 
 
@@ -97,6 +99,7 @@ async def _dismissed_ids(session: AsyncSession, user_id: UUID) -> set[UUID]:
 
 @router.get("", response_model=list[ReleaseNoteWithStatus])
 async def list_release_notes(
+    request: Request,
     user: Annotated[User, Depends(current_active_user)],
     session: Annotated[AsyncSession, Depends(get_async_session)],
     date_from: datetime | None = Query(None, description="Inclusive lower bound on released_at"),
@@ -105,6 +108,7 @@ async def list_release_notes(
         False, description="Include unpublished drafts (admins only)."
     ),
 ) -> list[ReleaseNoteWithStatus]:
+    lang = pick_request_lang(request)
     stmt = select(ReleaseNote).order_by(ReleaseNote.released_at.desc())
     if date_from:
         stmt = stmt.where(ReleaseNote.released_at >= date_from)
@@ -118,27 +122,35 @@ async def list_release_notes(
     res = await session.execute(stmt)
     notes = list(res.scalars().all())
     dismissed = await _dismissed_ids(session, user.id)
-    return [
-        ReleaseNoteWithStatus(
-            id=n.id,
-            version=n.version,
-            title=n.title,
-            excerpt=n.excerpt,
-            released_at=n.released_at,
-            is_published=n.is_published,
-            dismissed=n.id in dismissed,
+    out: list[ReleaseNoteWithStatus] = []
+    for n in notes:
+        title, excerpt, body_md = localize_release_note_fields(
+            n.version, n.title, n.excerpt, n.body_md, lang
         )
-        for n in notes
-    ]
+        out.append(
+            ReleaseNoteWithStatus(
+                id=n.id,
+                version=n.version,
+                title=title,
+                excerpt=excerpt,
+                body_md=body_md,
+                released_at=n.released_at,
+                is_published=n.is_published,
+                dismissed=n.id in dismissed,
+            )
+        )
+    return out
 
 
 @router.get("/unread", response_model=UnreadResponse)
 async def unread_summary(
+    request: Request,
     user: Annotated[User, Depends(current_active_user)],
     session: Annotated[AsyncSession, Depends(get_async_session)],
 ) -> UnreadResponse:
     """Cheap endpoint the sidebar polls to decide whether to show the
     red dot on the "Что нового?" plaque + preload the newest note."""
+    lang = pick_request_lang(request)
     dismissed = await _dismissed_ids(session, user.id)
 
     total_q = await session.execute(
@@ -154,21 +166,24 @@ async def unread_summary(
         .limit(1)
     )
     latest = latest_q.scalar_one_or_none()
+    latest_payload = None
+    if latest:
+        l_title, l_excerpt, l_body = localize_release_note_fields(
+            latest.version, latest.title, latest.excerpt, latest.body_md, lang
+        )
+        latest_payload = ReleaseNoteWithStatus(
+            id=latest.id,
+            version=latest.version,
+            title=l_title,
+            excerpt=l_excerpt,
+            body_md=l_body,
+            released_at=latest.released_at,
+            is_published=latest.is_published,
+            dismissed=latest.id in dismissed,
+        )
     return UnreadResponse(
         unread_count=max(0, unread),
-        latest=(
-            ReleaseNoteWithStatus(
-                id=latest.id,
-                version=latest.version,
-                title=latest.title,
-                excerpt=latest.excerpt,
-                released_at=latest.released_at,
-                is_published=latest.is_published,
-                dismissed=latest.id in dismissed,
-            )
-            if latest
-            else None
-        ),
+        latest=latest_payload,
     )
 
 
@@ -182,9 +197,11 @@ async def _published_ids(session: AsyncSession) -> set[UUID]:
 @router.get("/{version}", response_model=ReleaseNoteFullWithStatus)
 async def get_release_note(
     version: str,
+    request: Request,
     user: Annotated[User, Depends(current_active_user)],
     session: Annotated[AsyncSession, Depends(get_async_session)],
 ) -> ReleaseNoteFullWithStatus:
+    lang = pick_request_lang(request)
     r = await session.execute(
         select(ReleaseNote).where(ReleaseNote.version == version)
     )
@@ -196,12 +213,15 @@ async def get_release_note(
         raise HTTPException(404, "Заметка не найдена")
 
     dismissed = await _dismissed_ids(session, user.id)
+    title, excerpt, body_md = localize_release_note_fields(
+        note.version, note.title, note.excerpt, note.body_md, lang
+    )
     return ReleaseNoteFullWithStatus(
         id=note.id,
         version=note.version,
-        title=note.title,
-        excerpt=note.excerpt,
-        body_md=note.body_md,
+        title=title,
+        excerpt=excerpt,
+        body_md=body_md,
         released_at=note.released_at,
         is_published=note.is_published,
         created_at=note.created_at,

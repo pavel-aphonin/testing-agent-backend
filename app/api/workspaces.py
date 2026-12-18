@@ -33,6 +33,7 @@ from app.models.workspace import Workspace, WorkspaceMember, WsRole
 from app.schemas.workspace import (
     WorkspaceBrief,
     WorkspaceCreate,
+    WorkspaceInviteCandidateRead,
     WorkspaceMemberAdd,
     WorkspaceMemberRead,
     WorkspaceRead,
@@ -55,9 +56,9 @@ async def _get_workspace(
     result = await session.execute(select(Workspace).where(Workspace.id == ws_id))
     ws = result.scalar_one_or_none()
     if ws is None:
-        raise HTTPException(status_code=404, detail="Workspace not found")
+        raise HTTPException(status_code=404, detail="Рабочее пространство не найдено")
     if ws.is_archived and not include_archived:
-        raise HTTPException(status_code=410, detail="Workspace is archived")
+        raise HTTPException(status_code=410, detail="Рабочее пространство находится в архиве")
     return ws
 
 
@@ -117,6 +118,13 @@ async def _check_member_limit(ws_id: UUID, session: AsyncSession) -> None:
         )
 
 
+_WS_ROLE_RU = {
+    WsRole.OWNER.value: "владельца",
+    WsRole.MODERATOR.value: "модератора",
+    WsRole.MEMBER.value: "участника",
+}
+
+
 async def _require_ws_role(
     ws_id: UUID, user: User, session: AsyncSession, min_role: WsRole = WsRole.MODERATOR
 ) -> WorkspaceMember:
@@ -129,11 +137,18 @@ async def _require_ws_role(
     )
     member = result.scalar_one_or_none()
     if member is None:
-        raise HTTPException(status_code=403, detail="Not a member of this workspace")
+        raise HTTPException(
+            status_code=403,
+            detail="Вы не состоите в этом рабочем пространстве",
+        )
 
     rank = {WsRole.MEMBER.value: 0, WsRole.MODERATOR.value: 1, WsRole.OWNER.value: 2}
     if rank.get(member.role, -1) < rank.get(min_role.value, 99):
-        raise HTTPException(status_code=403, detail=f"Requires {min_role.value} role in workspace")
+        role_label = _WS_ROLE_RU.get(min_role.value, min_role.value)
+        raise HTTPException(
+            status_code=403,
+            detail=f"Требуется роль {role_label} рабочего пространства",
+        )
     return member
 
 
@@ -182,12 +197,15 @@ async def create_workspace(
         select(Workspace).where(Workspace.code == payload.code)
     )
     if exists.scalar_one_or_none():
-        raise HTTPException(status_code=409, detail="Workspace code already exists")
+        raise HTTPException(
+            status_code=409,
+            detail="Рабочее пространство с таким кодом уже существует",
+        )
 
     if payload.parent_id:
         parent = await session.get(Workspace, payload.parent_id)
         if parent is None:
-            raise HTTPException(404, "Parent workspace not found")
+            raise HTTPException(404, "Родительское рабочее пространство не найдено")
 
     ws = Workspace(
         code=payload.code,
@@ -302,10 +320,10 @@ async def get_logo(
     """Public endpoint to serve workspace logo (no auth — used in <img>)."""
     ws = await session.get(Workspace, ws_id)
     if ws is None or not ws.logo_path:
-        raise HTTPException(404, "No logo")
+        raise HTTPException(404, "Логотип не задан")
     fpath = Path(settings.app_uploads_dir) / ws.logo_path
     if not fpath.exists():
-        raise HTTPException(404, "Logo file missing")
+        raise HTTPException(404, "Файл логотипа отсутствует")
     return FileResponse(fpath)
 
 
@@ -327,12 +345,15 @@ async def update_workspace(
 
     if payload.parent_id is not None:
         if payload.parent_id == ws.id:
-            raise HTTPException(400, "Workspace cannot be its own parent")
+            raise HTTPException(
+                400,
+                "Рабочее пространство не может быть родителем для самого себя",
+            )
         cursor_id = payload.parent_id
         depth = 0
         while cursor_id is not None and depth < 100:
             if cursor_id == ws.id:
-                raise HTTPException(400, "Cycle detected")
+                raise HTTPException(400, "Обнаружен цикл в иерархии")
             cursor = await session.get(Workspace, cursor_id)
             if cursor is None:
                 break
@@ -346,6 +367,67 @@ async def update_workspace(
 
 
 # ── Members ──────────────────────────────────────────────────────────────────
+
+@router.get(
+    "/{ws_id}/invite-candidates",
+    response_model=list[WorkspaceInviteCandidateRead],
+)
+async def list_invite_candidates(
+    ws_id: UUID,
+    user: Annotated[User, Depends(current_active_user)],
+    session: Annotated[AsyncSession, Depends(get_async_session)],
+    q: str | None = Query(default=None),
+    limit: int = Query(default=50, ge=1, le=200),
+) -> list[dict]:
+    """Active users not yet in ``ws_id``, accessible to workspace owners/moderators
+    (or global admins / ``users.view``)."""
+    await _get_workspace(ws_id, session)
+    if not (
+        user.is_superuser
+        or _has_perm(user, "users.view")
+        or _has_perm(user, "users.manage")
+    ):
+        await _require_ws_role(ws_id, user, session, WsRole.MODERATOR)
+
+    member_ids_subq = select(WorkspaceMember.user_id).where(
+        WorkspaceMember.workspace_id == ws_id
+    )
+    stmt = select(User).where(
+        User.is_active.is_(True),
+        ~User.id.in_(member_ids_subq),
+    )
+    if q and q.strip():
+        escaped = (
+            q.strip()
+            .replace("\\", "\\\\")
+            .replace("%", "\\%")
+            .replace("_", "\\_")
+        )
+        pattern = f"%{escaped}%"
+        full_name_col = getattr(User, "full_name", None)
+        if full_name_col is not None and hasattr(full_name_col, "ilike"):
+            from sqlalchemy import or_
+
+            stmt = stmt.where(
+                or_(
+                    User.email.ilike(pattern, escape="\\"),
+                    full_name_col.ilike(pattern, escape="\\"),
+                )
+            )
+        else:
+            stmt = stmt.where(User.email.ilike(pattern, escape="\\"))
+
+    stmt = stmt.order_by(User.email).limit(limit)
+    users = (await session.execute(stmt)).scalars().all()
+    return [
+        {
+            "id": str(u.id),
+            "email": u.email,
+            "full_name": getattr(u, "full_name", None),
+        }
+        for u in users
+    ]
+
 
 @router.get("/{ws_id}/members", response_model=list[WorkspaceMemberRead])
 async def list_members(
@@ -391,7 +473,7 @@ async def add_member(
     # Validate target user exists
     target = await session.get(User, payload.user_id)
     if target is None:
-        raise HTTPException(status_code=404, detail="User not found")
+        raise HTTPException(status_code=404, detail="Пользователь не найден")
 
     # Check not already a member
     exists = await session.execute(
@@ -401,7 +483,10 @@ async def add_member(
         )
     )
     if exists.scalar_one_or_none():
-        raise HTTPException(status_code=409, detail="User is already a member")
+        raise HTTPException(
+            status_code=409,
+            detail="Пользователь уже является участником пространства",
+        )
 
     # Enforce max_members attribute (if set)
     await _check_member_limit(ws_id, session)
@@ -446,7 +531,7 @@ async def remove_member(
     )
     member = result.scalar_one_or_none()
     if member is None:
-        raise HTTPException(status_code=404, detail="Member not found")
+        raise HTTPException(status_code=404, detail="Участник не найден")
 
     # Can't remove the last owner
     if member.role == WsRole.OWNER.value:
@@ -459,7 +544,7 @@ async def remove_member(
         if len(owners.scalars().all()) <= 1:
             raise HTTPException(
                 status_code=400,
-                detail="Cannot remove the last owner. Transfer ownership first.",
+                detail="Нельзя удалить единственного владельца. Сначала передайте права владельца другому участнику.",
             )
 
     await session.delete(member)
@@ -527,7 +612,7 @@ async def _cancel_active_runs(ws_id: UUID, session: AsyncSession) -> int:
             status=RunStatus.CANCELLED.value,
             finished_at=datetime.now(timezone.utc),
             error_message=(
-                "Workspace archived while this run was active"
+                "Рабочее пространство архивировано во время выполнения запуска"
             ),
         )
     )

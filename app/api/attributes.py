@@ -113,16 +113,16 @@ async def create_attribute(
     # Code uniqueness
     exists = await session.execute(select(Attribute).where(Attribute.code == payload.code))
     if exists.scalar_one_or_none():
-        raise HTTPException(409, "Attribute with this code already exists")
+        raise HTTPException(409, "Атрибут с таким кодом уже существует")
 
     if payload.parent_id:
         parent = await session.get(Attribute, payload.parent_id)
         if parent is None:
-            raise HTTPException(404, "Parent attribute not found")
+            raise HTTPException(404, "Родительский атрибут не найден")
 
     # Validate enum_values when data_type=enum
-    if payload.data_type == "enum" and not payload.enum_values:
-        raise HTTPException(422, "enum_values required for data_type=enum")
+    if payload.data_type == "enum" and not payload.enum_values and not payload.source_dictionary_id:
+        raise HTTPException(422, "Для перечисляемого атрибута укажите список значений или справочник")
 
     attr = Attribute(
         code=payload.code,
@@ -154,7 +154,7 @@ async def update_attribute(
 ) -> Attribute:
     attr = await session.get(Attribute, attr_id)
     if attr is None:
-        raise HTTPException(404, "Attribute not found")
+        raise HTTPException(404, "Атрибут не найден")
 
     if payload.name is not None:
         attr.name = payload.name
@@ -170,13 +170,13 @@ async def update_attribute(
         attr.source_dictionary_id = payload.source_dictionary_id
     if payload.parent_id is not None:
         if payload.parent_id == attr.id:
-            raise HTTPException(400, "Cannot be own parent")
+            raise HTTPException(400, "Запись не может быть родителем для самой себя")
         cursor_id = payload.parent_id
         for _ in range(100):
             if cursor_id is None:
                 break
             if cursor_id == attr.id:
-                raise HTTPException(400, "Cycle detected")
+                raise HTTPException(400, "Обнаружен цикл в иерархии")
             cursor = await session.get(Attribute, cursor_id)
             if cursor is None:
                 break
@@ -196,9 +196,9 @@ async def delete_attribute(
 ) -> None:
     attr = await session.get(Attribute, attr_id)
     if attr is None:
-        raise HTTPException(404, "Attribute not found")
+        raise HTTPException(404, "Атрибут не найден")
     if attr.is_system:
-        raise HTTPException(400, "System attributes cannot be deleted")
+        raise HTTPException(400, "Системные атрибуты нельзя удалить")
     await session.delete(attr)
     await session.commit()
 
@@ -235,7 +235,7 @@ async def upsert_value(
     """
     attr = await session.get(Attribute, payload.attribute_id)
     if attr is None:
-        raise HTTPException(404, "Attribute not found")
+        raise HTTPException(404, "Атрибут не найден")
 
     # Required check
     val = payload.value
@@ -296,6 +296,6 @@ async def delete_value(
 ) -> None:
     val = await session.get(AttributeValue, value_id)
     if val is None:
-        raise HTTPException(404, "Value not found")
+        raise HTTPException(404, "Значение атрибута не найдено")
     await session.delete(val)
     await session.commit()

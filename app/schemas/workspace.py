@@ -62,3 +62,11 @@ class WorkspaceBrief(BaseModel):
     code: str
     name: str
     logo_path: str | None
+
+
+class WorkspaceInviteCandidateRead(BaseModel):
+    """Lightweight user row returned to workspace owners/moderators when inviting."""
+
+    id: str
+    email: str
+    full_name: str | None = None

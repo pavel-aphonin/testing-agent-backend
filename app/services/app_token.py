@@ -71,7 +71,7 @@ def decode_installation_token(token: str) -> dict:
     except JWTError as e:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
-            detail=f"Invalid installation token: {e}",
+            detail="Недействительный токен установки приложения",
         ) from e
 
 
@@ -81,5 +81,5 @@ async def require_installation_token(
     """FastAPI dependency — extracts + validates the token from the
     Authorization header. Use on app-facing proxy endpoints."""
     if creds is None or not creds.credentials:
-        raise HTTPException(401, "Installation token required")
+        raise HTTPException(401, "Требуется токен установки приложения")
     return decode_installation_token(creds.credentials)

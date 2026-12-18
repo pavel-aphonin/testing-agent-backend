@@ -63,12 +63,12 @@ async def _check_run_visible(
     result = await session.execute(select(Run).where(Run.id == run_id))
     run = result.scalar_one_or_none()
     if run is None:
-        raise HTTPException(status_code=404, detail="Run not found")
+        raise HTTPException(status_code=404, detail="Запуск не найден")
     # PER-106 #3: align with the HTTP and WS gates — workspace members
     # can view the live mirror, not just the run's creator.
     from app.api.runs import _can_access_run
     if not await _can_access_run(user, run, session):
-        raise HTTPException(status_code=403, detail="Not your run")
+        raise HTTPException(status_code=403, detail="Нет доступа к этому запуску")
     return run
 
 
@@ -102,11 +102,8 @@ async def stream_mirror(
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail=(
-                "Live mirror is not available. Either the run is not "
-                "currently being executed by a host worker, or the "
-                "SimMirror sidecar failed to start. Check that the "
-                "worker is running on a host with a booted simulator "
-                "and that testing-agent-sim-mirror has been built."
+                "Трансляция экрана симулятора недоступна. Либо запуск сейчас "
+                "не исполняется на хост-воркере, либо сервис SimMirror не запущен."
             ),
         )
 
@@ -115,7 +112,7 @@ async def stream_mirror(
         await client.aclose()
         raise HTTPException(
             status_code=status.HTTP_502_BAD_GATEWAY,
-            detail=f"SimMirror returned {upstream_resp.status_code}",
+            detail=f"Сервис трансляции SimMirror вернул код {upstream_resp.status_code}",
         )
 
     content_type = upstream_resp.headers.get(
@@ -165,5 +162,5 @@ async def mirror_snapshot(
         logger.info("SimMirror snapshot unreachable at %s: %s", upstream, exc)
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail="Live mirror snapshot is not available",
+            detail="Снимок экрана симулятора недоступен",
         )

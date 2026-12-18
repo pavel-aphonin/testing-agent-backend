@@ -16,6 +16,7 @@ class RunCreate(BaseModel):
     platform: str = Field(default="ios", max_length=20)
     mode: str = Field(default=RunMode.AI.value)
     max_steps: int = Field(default=200, ge=1, le=10000)
+    parallel_workers: int = Field(default=1, ge=1, le=4)
     c_puct: float = Field(default=2.0, ge=0.0, le=10.0)
     rollout_depth: int = Field(default=5, ge=0, le=100)
 
@@ -39,12 +40,21 @@ class RunCreateV2(BaseModel):
     # so per-run model selection is finally honoured end-to-end.
     llm_model_id: UUID | None = None
     max_steps: int = Field(default=200, ge=1, le=10000)
+    parallel_workers: int = Field(default=1, ge=1, le=4)
     c_puct: float = Field(default=2.0, ge=0.0, le=10.0)
     rollout_depth: int = Field(default=5, ge=0, le=100)
     # Optional scenarios to run before free exploration (empty = free only).
     # The agent executes scenarios sequentially, then continues with free
     # exploration for the remaining max_steps.
     scenario_ids: list[UUID] = Field(default_factory=list)
+    # Optional dedicated entry/auth scenario run first (and optionally snapshotted)
+    auth_scenario_id: UUID | None = None
+    # Start directly by cloning a saved authenticated baseline simulator UDID
+    baseline_udid: str | None = Field(default=None, max_length=64)
+    # Capture a reusable authenticated baseline snapshot after entry scenario
+    save_baseline_name: str | None = Field(default=None, max_length=200)
+    # Explicit vault entries (TestData IDs) permitted for this run.
+    test_data_ids: list[UUID] | None = None
     # Property-based testing: probe form validation with edge-case values.
     pbt_enabled: bool = False
     # Workspace this run belongs to. The frontend sends the active
@@ -73,6 +83,7 @@ class RunRead(BaseModel):
     llm_model_id: UUID | None = None
     status: str
     max_steps: int
+    parallel_workers: int = 1
     c_puct: float
     rollout_depth: int
     created_at: datetime
@@ -84,11 +95,15 @@ class RunRead(BaseModel):
     device_type: str | None = None
     os_version: str | None = None
     app_file_path: str | None = None
+    baseline_udid: str | None = None
+    save_baseline_name: str | None = None
+    auth_scenario_id: UUID | None = None
     # PER-40 / PER-41: replay metadata so the UI can render the
     # "this is a replay of X" / "started from screen Y" banners.
     # All null on regular runs.
     replay_of: UUID | None = None
     started_from_screen_hash: str | None = None
+    test_data_ids: list[str] | None = None
 
 
 class ReplayPathRequest(BaseModel):
@@ -145,7 +160,7 @@ class DeviceConfigRead(BaseModel):
     created_at: datetime
 
 class DeviceConfigCreate(BaseModel):
-    platform: str = Field(..., pattern="^(ios|android)$")
+    platform: str = Field(..., min_length=1, max_length=50)
     device_type: str = Field(..., min_length=1, max_length=200)
     device_identifier: str = Field(..., min_length=1, max_length=300)
     os_version: str = Field(..., min_length=1, max_length=50)

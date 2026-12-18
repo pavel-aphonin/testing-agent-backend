@@ -69,11 +69,11 @@ async def update_my_settings(
         )
         model = result.scalar_one_or_none()
         if model is None:
-            raise HTTPException(status_code=404, detail="Selected LLM model not found")
+            raise HTTPException(status_code=404, detail="Выбранная модель LLM не найдена")
         if not model.is_active:
             raise HTTPException(
                 status_code=400,
-                detail="Selected LLM model is not active",
+                detail="Выбранная модель LLM отключена",
             )
 
     for field, value in update_data.items():

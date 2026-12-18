@@ -10,21 +10,24 @@ from __future__ import annotations
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Request, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.users import require_permission
 from app.db import get_async_session
+from app.i18n_content import localize_role_dict, pick_request_lang
 from app.models.role import Role
 from app.models.user import User
 from app.permissions import ALL_PERMISSIONS, PERMISSION_SECTIONS
 from app.schemas.role import RoleCreate, RoleRead, RoleUpdate
 
 router = APIRouter(prefix="/api/dictionaries/roles", tags=["dictionaries-roles"])
+alias_router = APIRouter(prefix="/api/roles", tags=["dictionaries-roles"], include_in_schema=False)
 
 
 @router.get("/permissions", response_model=dict)
+@alias_router.get("/permissions", response_model=dict)
 async def get_permissions_registry(
     _user: Annotated[User, Depends(require_permission("dictionaries.view"))],
 ) -> dict:
@@ -34,12 +37,18 @@ async def get_permissions_registry(
 
 
 @router.get("", response_model=list[RoleRead])
+@alias_router.get("", response_model=list[RoleRead])
 async def list_roles(
+    request: Request,
     _user: Annotated[User, Depends(require_permission("dictionaries.view"))],
     session: Annotated[AsyncSession, Depends(get_async_session)],
-) -> list[Role]:
+) -> list[dict]:
+    lang = pick_request_lang(request)
     result = await session.execute(select(Role).order_by(Role.name))
-    return list(result.scalars().all())
+    return [
+        localize_role_dict(RoleRead.model_validate(r).model_dump(), lang)
+        for r in result.scalars().all()
+    ]
 
 
 @router.post("", response_model=RoleRead, status_code=status.HTTP_201_CREATED)
@@ -53,7 +62,7 @@ async def create_role(
     if invalid:
         raise HTTPException(
             status_code=422,
-            detail=f"Unknown permission codes: {sorted(invalid)}",
+            detail=f"Неизвестные коды прав доступа: {', '.join(sorted(invalid))}",
         )
 
     # Uniqueness check
@@ -61,13 +70,13 @@ async def create_role(
         select(Role).where((Role.code == payload.code) | (Role.name == payload.name))
     )
     if exists.scalar_one_or_none():
-        raise HTTPException(status_code=409, detail="Role with this name or code already exists")
+        raise HTTPException(status_code=409, detail="Роль с таким названием или кодом уже существует")
 
     # Validate parent exists if specified
     if payload.parent_id:
         parent = await session.get(Role, payload.parent_id)
         if parent is None:
-            raise HTTPException(404, "Parent role not found")
+            raise HTTPException(404, "Родительская группа ролей не найдена")
 
     role = Role(
         name=payload.name,
@@ -94,7 +103,7 @@ async def update_role(
     result = await session.execute(select(Role).where(Role.id == role_id))
     role = result.scalar_one_or_none()
     if role is None:
-        raise HTTPException(status_code=404, detail="Role not found")
+        raise HTTPException(status_code=404, detail="Роль не найдена")
 
     if payload.name is not None:
         # System roles can't have their code changed, but name is OK
@@ -108,19 +117,19 @@ async def update_role(
         if invalid:
             raise HTTPException(
                 status_code=422,
-                detail=f"Unknown permission codes: {sorted(invalid)}",
+                detail=f"Неизвестные коды прав доступа: {', '.join(sorted(invalid))}",
             )
         role.permissions = sorted(payload.permissions)
 
     if payload.parent_id is not None:
         # Cycle check: walk up the new parent chain, must not hit `role.id`
         if payload.parent_id == role.id:
-            raise HTTPException(400, "Role cannot be its own parent")
+            raise HTTPException(400, "Роль не может быть родителем для самой себя")
         cursor_id = payload.parent_id
         depth = 0
         while cursor_id is not None and depth < 100:
             if cursor_id == role.id:
-                raise HTTPException(400, "Cycle detected: cannot make node a descendant of itself")
+                raise HTTPException(400, "Обнаружен цикл в иерархии ролей")
             cursor = await session.get(Role, cursor_id)
             if cursor is None:
                 break
@@ -142,12 +151,12 @@ async def delete_role(
     result = await session.execute(select(Role).where(Role.id == role_id))
     role = result.scalar_one_or_none()
     if role is None:
-        raise HTTPException(status_code=404, detail="Role not found")
+        raise HTTPException(status_code=404, detail="Роль не найдена")
 
     if role.is_system:
         raise HTTPException(
             status_code=400,
-            detail="System roles cannot be deleted. You can modify their permissions instead.",
+            detail="Системные роли нельзя удалить. Вместо этого можно изменить список их прав.",
         )
 
     # Check if any users still use this role
@@ -159,7 +168,7 @@ async def delete_role(
     if users_q.scalar_one_or_none():
         raise HTTPException(
             status_code=400,
-            detail="Cannot delete role while users are assigned to it. Reassign them first.",
+            detail="Нельзя удалить роль, пока она назначена пользователям. Сначала переназначьте им другую роль.",
         )
 
     await session.delete(role)

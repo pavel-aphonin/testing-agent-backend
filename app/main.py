@@ -8,8 +8,10 @@ from alembic import command
 from alembic.config import Config
 from pathlib import Path as _Path
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Query
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.openapi.docs import get_swagger_ui_html
+from fastapi.responses import HTMLResponse
 from fastapi.staticfiles import StaticFiles
 
 from app.api import admin_users as admin_users_api
@@ -42,6 +44,7 @@ from app.api import custom_dictionaries as custom_dicts_api
 from app.api import notification_types as notif_types_api
 from app.api import reference as reference_api
 from app.api import apps as apps_api
+from app.api import baseline_snapshots as baseline_snapshots_api
 from app.api import branding as branding_api
 from app.api import dashboards as dashboards_api
 from app.api import help as help_api
@@ -57,6 +60,7 @@ from app.models import (  # noqa: F401  registers all tables on Base.metadata
     AppReview,
     Attribute,
     AttributeValue,
+    BaselineSnapshot,
     CustomDictionary,
     CustomDictionaryItem,
     CustomDictionaryPermission,
@@ -144,9 +148,29 @@ async def lifespan(app: FastAPI):
     await engine.dispose()
 
 
+def _resolve_app_version() -> str:
+    try:
+        import tomllib
+        from pathlib import Path as _Path
+
+        pyproj = _Path(__file__).resolve().parents[1] / "pyproject.toml"
+        if pyproj.is_file():
+            data = tomllib.loads(pyproj.read_text(encoding="utf-8"))
+            v = str(data.get("project", {}).get("version") or "").strip()
+            if v:
+                return v
+    except Exception:
+        pass
+    return "0.15.3"
+
+
+APP_VERSION = _resolve_app_version()
+
+
 app = FastAPI(
     title="Марков — Testing Agent API",
-    version="0.6.0",
+    version=APP_VERSION,
+    docs_url=None,
     description=(
         "HTTP API платформы «Марков». Все эндпоинты (кроме `/auth/jwt/login`) "
         "требуют JWT в заголовке `Authorization: Bearer <token>`.\n\n"
@@ -212,6 +236,217 @@ from app.middleware import LoginRateLimitMiddleware  # noqa: E402
 app.add_middleware(LoginRateLimitMiddleware)
 
 
+_SWAGGER_DARK_INJECTION = """
+<style id="ta-swagger-dark-css">
+  html[data-ta-theme="dark"],
+  html[data-ta-theme="dark"] body,
+  html[data-ta-theme="dark"] .swagger-ui,
+  html[data-ta-theme="dark"] .swagger-ui .wrapper {
+    background: #141414 !important;
+    color: #f0f0f0 !important;
+  }
+  html[data-ta-theme="dark"] .swagger-ui .topbar {
+    background: #1d1d1d !important;
+    border-bottom: 1px solid #303030 !important;
+  }
+  html[data-ta-theme="dark"] .swagger-ui .scheme-container {
+    background: #1d1d1d !important;
+    box-shadow: none !important;
+    border-bottom: 1px solid #303030 !important;
+  }
+  html[data-ta-theme="dark"] .swagger-ui .info .title,
+  html[data-ta-theme="dark"] .swagger-ui .info .title small,
+  html[data-ta-theme="dark"] .swagger-ui .info .title small pre,
+  html[data-ta-theme="dark"] .swagger-ui .info h1,
+  html[data-ta-theme="dark"] .swagger-ui .info h2,
+  html[data-ta-theme="dark"] .swagger-ui .info h3,
+  html[data-ta-theme="dark"] .swagger-ui .info h4,
+  html[data-ta-theme="dark"] .swagger-ui .info h5,
+  html[data-ta-theme="dark"] .swagger-ui .info p,
+  html[data-ta-theme="dark"] .swagger-ui .info li,
+  html[data-ta-theme="dark"] .swagger-ui .info table,
+  html[data-ta-theme="dark"] .swagger-ui .info .base-url,
+  html[data-ta-theme="dark"] .swagger-ui .opblock-tag,
+  html[data-ta-theme="dark"] .swagger-ui .opblock-tag small,
+  html[data-ta-theme="dark"] .swagger-ui .opblock-tag p,
+  html[data-ta-theme="dark"] .swagger-ui .opblock-tag a,
+  html[data-ta-theme="dark"] .swagger-ui .opblock .opblock-summary-path,
+  html[data-ta-theme="dark"] .swagger-ui .opblock .opblock-summary-path span,
+  html[data-ta-theme="dark"] .swagger-ui .opblock .opblock-summary-path a,
+  html[data-ta-theme="dark"] .swagger-ui .opblock .opblock-summary-path__deprecated,
+  html[data-ta-theme="dark"] .swagger-ui .opblock .opblock-summary-operation-id,
+  html[data-ta-theme="dark"] .swagger-ui .opblock .opblock-summary-description,
+  html[data-ta-theme="dark"] .swagger-ui .opblock-description-wrapper,
+  html[data-ta-theme="dark"] .swagger-ui .opblock-description-wrapper p,
+  html[data-ta-theme="dark"] .swagger-ui .opblock-external-docs-wrapper p,
+  html[data-ta-theme="dark"] .swagger-ui .opblock-title_normal p,
+  html[data-ta-theme="dark"] .swagger-ui .opblock-section-header,
+  html[data-ta-theme="dark"] .swagger-ui .opblock-section-header h4,
+  html[data-ta-theme="dark"] .swagger-ui .opblock-section-header label,
+  html[data-ta-theme="dark"] .swagger-ui .tab li,
+  html[data-ta-theme="dark"] .swagger-ui .tab li button.tablinks,
+  html[data-ta-theme="dark"] .swagger-ui .parameter__name,
+  html[data-ta-theme="dark"] .swagger-ui .parameter__type,
+  html[data-ta-theme="dark"] .swagger-ui .parameter__deprecated,
+  html[data-ta-theme="dark"] .swagger-ui .parameter__in,
+  html[data-ta-theme="dark"] .swagger-ui .response-col_status,
+  html[data-ta-theme="dark"] .swagger-ui .response-col_description,
+  html[data-ta-theme="dark"] .swagger-ui .response-col_links,
+  html[data-ta-theme="dark"] .swagger-ui .responses-inner h4,
+  html[data-ta-theme="dark"] .swagger-ui .responses-inner h5,
+  html[data-ta-theme="dark"] .swagger-ui table thead tr th,
+  html[data-ta-theme="dark"] .swagger-ui table thead tr td,
+  html[data-ta-theme="dark"] .swagger-ui table tbody tr td,
+  html[data-ta-theme="dark"] .swagger-ui section.models,
+  html[data-ta-theme="dark"] .swagger-ui section.models h4,
+  html[data-ta-theme="dark"] .swagger-ui section.models h4 span,
+  html[data-ta-theme="dark"] .swagger-ui section.models h5,
+  html[data-ta-theme="dark"] .swagger-ui .model-title,
+  html[data-ta-theme="dark"] .swagger-ui .model-title__text,
+  html[data-ta-theme="dark"] .swagger-ui .model,
+  html[data-ta-theme="dark"] .swagger-ui .model span,
+  html[data-ta-theme="dark"] .swagger-ui .prop-type,
+  html[data-ta-theme="dark"] .swagger-ui .prop-format,
+  html[data-ta-theme="dark"] .swagger-ui .renderedMarkdown p,
+  html[data-ta-theme="dark"] .swagger-ui .renderedMarkdown li,
+  html[data-ta-theme="dark"] .swagger-ui label,
+  html[data-ta-theme="dark"] .swagger-ui .servers-title,
+  html[data-ta-theme="dark"] .swagger-ui .btn,
+  html[data-ta-theme="dark"] .swagger-ui .dialog-ux .modal-ux,
+  html[data-ta-theme="dark"] .swagger-ui .dialog-ux .modal-ux-header h3,
+  html[data-ta-theme="dark"] .swagger-ui .dialog-ux .modal-ux-content p,
+  html[data-ta-theme="dark"] .swagger-ui .dialog-ux .modal-ux-content h4,
+  html[data-ta-theme="dark"] .swagger-ui .scopes h2 {
+    color: #f5f5f5 !important;
+  }
+  html[data-ta-theme="dark"] .swagger-ui .info a,
+  html[data-ta-theme="dark"] .swagger-ui .renderedMarkdown a {
+    color: #69b1ff !important;
+  }
+  html[data-ta-theme="dark"] .swagger-ui .prop-type {
+    color: #91caff !important;
+  }
+  html[data-ta-theme="dark"] .swagger-ui .opblock-tag,
+  html[data-ta-theme="dark"] .swagger-ui table thead tr th,
+  html[data-ta-theme="dark"] .swagger-ui table thead tr td,
+  html[data-ta-theme="dark"] .swagger-ui table tbody tr td,
+  html[data-ta-theme="dark"] .swagger-ui .dialog-ux .modal-ux-header {
+    border-color: #303030 !important;
+  }
+  html[data-ta-theme="dark"] .swagger-ui .opblock .opblock-section-header,
+  html[data-ta-theme="dark"] .swagger-ui section.models,
+  html[data-ta-theme="dark"] .swagger-ui section.models.is-open h4,
+  html[data-ta-theme="dark"] .swagger-ui section.models .model-container,
+  html[data-ta-theme="dark"] .swagger-ui .model-box,
+  html[data-ta-theme="dark"] .swagger-ui .dialog-ux .modal-ux,
+  html[data-ta-theme="dark"] .swagger-ui .microlight,
+  html[data-ta-theme="dark"] .swagger-ui .opblock-body pre.microlight,
+  html[data-ta-theme="dark"] .swagger-ui .highlight-code > .microlight,
+  html[data-ta-theme="dark"] .swagger-ui pre {
+    background: #1d1d1d !important;
+    color: #f0f0f0 !important;
+    border-color: #383838 !important;
+    box-shadow: none !important;
+  }
+  html[data-ta-theme="dark"] .swagger-ui select,
+  html[data-ta-theme="dark"] .swagger-ui input[type="text"],
+  html[data-ta-theme="dark"] .swagger-ui input[type="password"],
+  html[data-ta-theme="dark"] .swagger-ui input[type="search"],
+  html[data-ta-theme="dark"] .swagger-ui input[type="email"],
+  html[data-ta-theme="dark"] .swagger-ui input[type="file"],
+  html[data-ta-theme="dark"] .swagger-ui textarea {
+    background: #262626 !important;
+    color: #f5f5f5 !important;
+    border-color: #434343 !important;
+  }
+  html[data-ta-theme="dark"] .swagger-ui .opblock.opblock-get {
+    background: rgba(97, 175, 254, 0.12) !important;
+    border-color: rgba(97, 175, 254, 0.45) !important;
+  }
+  html[data-ta-theme="dark"] .swagger-ui .opblock.opblock-post {
+    background: rgba(73, 204, 144, 0.12) !important;
+    border-color: rgba(73, 204, 144, 0.45) !important;
+  }
+  html[data-ta-theme="dark"] .swagger-ui .opblock.opblock-put {
+    background: rgba(252, 161, 48, 0.12) !important;
+    border-color: rgba(252, 161, 48, 0.45) !important;
+  }
+  html[data-ta-theme="dark"] .swagger-ui .opblock.opblock-delete {
+    background: rgba(249, 62, 62, 0.12) !important;
+    border-color: rgba(249, 62, 62, 0.45) !important;
+  }
+  html[data-ta-theme="dark"] .swagger-ui .opblock.opblock-patch {
+    background: rgba(80, 227, 194, 0.12) !important;
+    border-color: rgba(80, 227, 194, 0.45) !important;
+  }
+  html[data-ta-theme="dark"] .swagger-ui .btn {
+    background: #262626 !important;
+    border-color: #434343 !important;
+    box-shadow: none !important;
+  }
+  html[data-ta-theme="dark"] .swagger-ui .btn.authorize {
+    background: rgba(73, 204, 144, 0.12) !important;
+    color: #73d13d !important;
+    border-color: #49aa19 !important;
+  }
+  html[data-ta-theme="dark"] .swagger-ui .btn.authorize svg {
+    fill: #73d13d !important;
+  }
+  html[data-ta-theme="dark"] .swagger-ui .btn.execute {
+    background: #1677ff !important;
+    border-color: #1677ff !important;
+    color: #ffffff !important;
+  }
+  html[data-ta-theme="dark"] .swagger-ui code,
+  html[data-ta-theme="dark"] .swagger-ui .renderedMarkdown code {
+    background: #262626 !important;
+    color: #ffd666 !important;
+  }
+  html[data-ta-theme="dark"] .swagger-ui svg,
+  html[data-ta-theme="dark"] .swagger-ui .opblock-control-arrow svg,
+  html[data-ta-theme="dark"] .swagger-ui .expand-operation svg,
+  html[data-ta-theme="dark"] .swagger-ui .models-control svg {
+    fill: #e8e8e8 !important;
+  }
+  html[data-ta-theme="dark"] .swagger-ui .model-toggle::after {
+    filter: invert(0.9) !important;
+  }
+</style>
+<script>
+(function() {
+  function applyTaTheme(mode) {
+    document.documentElement.setAttribute("data-ta-theme", mode === "dark" ? "dark" : "light");
+  }
+  var q = new URLSearchParams(window.location.search).get("theme");
+  if (q === "dark" || q === "light") {
+    applyTaTheme(q);
+  }
+  window.addEventListener("message", function(e) {
+    if (e.data && e.data.type === "ta-swagger-theme") {
+      applyTaTheme(e.data.theme);
+    }
+  });
+})();
+</script>
+"""
+
+
+@app.get("/docs", include_in_schema=False, response_class=HTMLResponse)
+async def custom_swagger_ui_html(theme: str = Query("light")) -> HTMLResponse:
+    resp = get_swagger_ui_html(
+        openapi_url=app.openapi_url or "/openapi.json",
+        title=f"{app.title} - Swagger UI",
+    )
+    initial_theme = "dark" if theme == "dark" else "light"
+    html_body = resp.body.decode("utf-8")
+    html_body = html_body.replace("<html", f'<html data-ta-theme="{initial_theme}"', 1)
+    if "</body>" in html_body:
+        html_body = html_body.replace("</body>", f"{_SWAGGER_DARK_INJECTION}</body>", 1)
+    else:
+        html_body += _SWAGGER_DARK_INJECTION
+    return HTMLResponse(content=html_body)
+
+
 @app.get("/health", tags=["system"])
 async def health() -> dict[str, str]:
     return {"status": "ok"}
@@ -247,6 +482,8 @@ app.include_router(
 
 # --- Application API ---------------------------------------------------------
 app.include_router(runs_api.router)
+app.include_router(baseline_snapshots_api.public_router)
+app.include_router(baseline_snapshots_api.internal_router)
 app.include_router(app_uploads_api.router)
 app.include_router(devices_api.public_router)
 app.include_router(devices_api.admin_router)
@@ -278,6 +515,7 @@ app.include_router(worker_status_api.public_router)
 app.include_router(worker_status_api.internal_router)
 app.include_router(assistant_api.router)
 app.include_router(roles_api.router)
+app.include_router(roles_api.alias_router)
 app.include_router(workspaces_api.router)
 app.include_router(workspaces_api.admin_router)
 app.include_router(notifications_api.router)

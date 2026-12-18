@@ -60,6 +60,7 @@ class RunEventIn(BaseModel):
     screenshot_path: str | None = None
     screenshot_b64: str | None = None  # base64 PNG from worker
     is_new: bool | None = None  # True if this is a newly discovered screen
+    elements_json: list[dict] | None = None
 
     # edge_discovered
     source_screen_hash: str | None = None
@@ -107,6 +108,7 @@ class RunClaimResponse(BaseModel):
     platform: str
     mode: str
     max_steps: int
+    parallel_workers: int = 1
     c_puct: float
     rollout_depth: int
     # PER-106 #5: which model the worker should send to llama-swap for
@@ -126,6 +128,8 @@ class RunClaimResponse(BaseModel):
     # starts in the authorised zone. Mutually exclusive with
     # ``device_type``/``os_version`` (operator picks one path).
     baseline_udid: str | None = None
+    save_baseline_name: str | None = None
+    auth_scenario_id: str | None = None
     # Test data the agent can use when filling form fields.
     # Keyed by semantic name (e.g. "email", "password", "phone") — the agent
     # picks the right entry based on what the field is asking for. Categorized

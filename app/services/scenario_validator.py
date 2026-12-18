@@ -21,7 +21,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 # with whitespace). Identical to what the worker uses in
 # explorer/llm_loop.py::_substitute_test_data — keep them in sync if
 # the format ever changes.
-_PLACEHOLDER_RE = re.compile(r"\{\{\s*test_data\.(\w+)\s*\}\}")
+_PLACEHOLDER_RE = re.compile(r"\{\{\s*test_data\.([\w.\-]+)\s*\}\}")
 
 
 def extract_placeholders(steps: list[dict[str, Any]] | None) -> set[str]:

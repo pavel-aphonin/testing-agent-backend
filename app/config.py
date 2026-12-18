@@ -55,7 +55,7 @@ class Settings(BaseSettings):
     # env CORS_ALLOWED_ORIGINS=https://app.example.com,https://...
     # Default covers vite-dev (3000) and a plain http://localhost the
     # frontend image serves under for local docker compose.
-    cors_allowed_origins_csv: str = "http://localhost:3000,http://localhost"
+    cors_allowed_origins_csv: str = "http://localhost:3000,http://localhost,http://127.0.0.1:3000,http://127.0.0.1"
 
     @property
     def cors_allowed_origins(self) -> list[str]:
@@ -212,7 +212,7 @@ class Settings(BaseSettings):
 
     # App uploads (shared volume with host worker)
     app_uploads_dir: str = "/var/lib/app-uploads"
-    app_max_upload_bytes: int = 500_000_000  # 500 MB
+    app_max_upload_bytes: int = 2_000_000_000  # 2 GB (banking SuperApps are 500MB–1.5GB)
 
     # PER-183: Sentry / observability.
     # Lazy init — when ``sentry_dsn`` is empty (default) the SDK is

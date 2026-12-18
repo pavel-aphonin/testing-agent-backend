@@ -34,6 +34,12 @@ from uuid import UUID
 from sqlalchemy import func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.i18n_content import (
+    ROLES_EN,
+    localize_datasource_groups_list,
+    localize_datasource_metadata_list,
+    localize_ref_label,
+)
 from app.models.run import Run
 
 DatasourcePayload = dict[str, Any]
@@ -62,12 +68,12 @@ _METADATA: list[dict[str, Any]] = [
      "kind": "categorical"},
     {"code": "runs.by_device",           "group": "runs",
      "name": "Запуски по устройствам",
-     "description": "Top-N устройств, на которых чаще всего запускали.",
+     "description": "Топ-N устройств, на которых чаще всего запускали.",
      "kind": "categorical",
      "params": [{"code": "limit", "type": "number", "default": 10}]},
     {"code": "runs.by_bundle",           "group": "runs",
      "name": "Запуски по приложениям",
-     "description": "Top-N bundle_id — какие приложения тестируют больше всего.",
+     "description": "Топ-N bundle_id — какие приложения тестируют больше всего.",
      "kind": "categorical",
      "params": [{"code": "limit", "type": "number", "default": 10}]},
     {"code": "runs.by_day",              "group": "runs",
@@ -86,7 +92,7 @@ _METADATA: list[dict[str, Any]] = [
      "params": [{"code": "days", "type": "number", "default": 14}]},
     {"code": "runs.duration_distribution", "group": "runs",
      "name": "Распределение длительности",
-     "description": "Минимум/квартили/максимум длительности завершённых запусков — для boxplot.",
+     "description": "Минимум/квартили/максимум длительности завершённых запусков — для графика «ящик с усами».",
      "kind": "categorical"},
     {"code": "runs.success_rate_by_day", "group": "runs",
      "name": "Доля успешных запусков по дням",
@@ -104,13 +110,13 @@ _METADATA: list[dict[str, Any]] = [
      "kind": "tabular",
      "params": [{"code": "limit", "type": "number", "default": 10}]},
     {"code": "runs.by_day_by_status",    "group": "runs",
-     "name": "Запуски по дням × статусам (multi-series)",
+     "name": "Запуски по дням × статусам (мультисерия)",
      "description": "Мультисерия: каждый статус — отдельный ряд. Отлично ложится на bar с stacked=true или на mixed.",
      "kind": "timeseries",
      "params": [{"code": "days", "type": "number", "default": 14}]},
     {"code": "runs.by_day_by_mode",      "group": "runs",
-     "name": "Запуски по дням × режимам (multi-series)",
-     "description": "Мультисерия: AI / MC / Hybrid — разные линии или столбцы по дням.",
+     "name": "Запуски по дням × режимам (мультисерия)",
+     "description": "Мультисерия по режимам из справочника режимов исследования по дням.",
      "kind": "timeseries",
      "params": [{"code": "days", "type": "number", "default": 14}]},
     {"code": "runs.total_last_n_days",   "group": "runs",
@@ -141,19 +147,19 @@ _METADATA: list[dict[str, Any]] = [
      "kind": "timeseries",
      "params": [{"code": "days", "type": "number", "default": 14}]},
     {"code": "defects.by_day_by_priority", "group": "defects",
-     "name": "Дефекты по дням × приоритетам (multi-series)",
+     "name": "Дефекты по дням × приоритетам (мультисерия)",
      "description": "Мультисерия: P0/P1/P2/P3 — отдельные ряды. Подходит для stacked bar.",
      "kind": "timeseries",
      "params": [{"code": "days", "type": "number", "default": 14}]},
     {"code": "defects.active_count",     "group": "defects",
      "name": "Активные дефекты (KPI)",
-     "description": "Скаляр: число дефектов за последние N дней + baseline за предыдущие. "
-                    "У defects сейчас нет статуса «closed» — считаем все созданные за окно.",
+     "description": "Скаляр: число открытых дефектов за последние N дней + baseline за предыдущие "
+                    "(исключая исправленные, отклонённые и ложные срабатывания).",
      "kind": "categorical",
      "params": [{"code": "days", "type": "number", "default": 7}]},
     {"code": "defects.top_screens",      "group": "defects",
      "name": "Экраны с наибольшим числом дефектов",
-     "description": "Top-N экранов, где находят больше всего проблем.",
+     "description": "Топ-N экранов, где находят больше всего проблем.",
      "kind": "categorical",
      "params": [{"code": "limit", "type": "number", "default": 10}]},
     {"code": "defects.recent",           "group": "defects",
@@ -165,12 +171,12 @@ _METADATA: list[dict[str, Any]] = [
     # ── Screens ─────────────────────────────────────────────────────
     {"code": "screens.top_by_run",       "group": "screens",
      "name": "Запуски с максимальным числом экранов",
-     "description": "Top-N запусков по количеству уникальных экранов.",
+     "description": "Топ-N запусков по количеству уникальных экранов.",
      "kind": "categorical",
      "params": [{"code": "limit", "type": "number", "default": 10}]},
     {"code": "screens.top_by_visits",    "group": "screens",
      "name": "Самые посещаемые экраны",
-     "description": "Top-N экранов по суммарному числу визитов.",
+     "description": "Топ-N экранов по суммарному числу визитов.",
      "kind": "categorical",
      "params": [{"code": "limit", "type": "number", "default": 10}]},
 
@@ -208,7 +214,7 @@ _METADATA: list[dict[str, Any]] = [
      "kind": "categorical"},
     {"code": "apps.installs_top",        "group": "apps",
      "name": "Самые устанавливаемые приложения",
-     "description": "Top-N приложений по количеству установок в этом пространстве.",
+     "description": "Топ-N приложений по количеству установок в этом пространстве.",
      "kind": "categorical",
      "params": [{"code": "limit", "type": "number", "default": 10}]},
     {"code": "apps.installs_total",      "group": "apps",
@@ -254,12 +260,21 @@ GROUPS = [
 ]
 
 
-def list_datasource_metadata() -> list[dict[str, Any]]:
-    return [dict(m) for m in _METADATA]
+def list_datasource_metadata(lang: str = "ru") -> list[dict[str, Any]]:
+    return localize_datasource_metadata_list([dict(m) for m in _METADATA], lang)
 
 
-def list_datasource_groups() -> list[dict[str, str]]:
-    return [{"code": code, "name": name} for code, name in GROUPS]
+def list_datasource_groups(lang: str = "ru") -> list[dict[str, str]]:
+    base = [{"code": code, "name": name} for code, name in GROUPS]
+    return localize_datasource_groups_list(base, lang)
+
+
+def _lang_of(params: dict[str, Any]) -> str:
+    return "en" if params.get("_lang") == "en" else "ru"
+
+
+def _tr(params: dict[str, Any], ru: str, en: str) -> str:
+    return en if _lang_of(params) == "en" else ru
 
 
 # ── Handlers ─────────────────────────────────────────────────────────────────
@@ -279,34 +294,121 @@ def _densify(rows, days: int) -> tuple[list[str], dict[str, float]]:
     return out_cats, buckets
 
 
+# ── Russian fallbacks for raw codes (when reference row is missing) ──────────
+
+_MODE_FALLBACK_RU: dict[str, str] = {
+    "ai": "Только AI (LLM на каждом шаге)",
+    "hybrid": "Гибрид (PUCT + LLM-приоритеты)",
+    "mc": "Монте-Карло (без LLM)",
+}
+
+_RUN_STATUS_FALLBACK_RU: dict[str, str] = {
+    "completed": "Завершён",
+    "failed": "Ошибка",
+    "running": "Выполняется",
+    "queued": "В очереди",
+    "pending": "В очереди",
+    "cancelled": "Отменён",
+}
+
+_DEFECT_KIND_FALLBACK_RU: dict[str, str] = {
+    "crash": "Аварийное завершение",
+    "spec_mismatch": "Расхождение со спецификацией",
+    "ui": "Дефект интерфейса",
+    "layout": "Ошибка вёрстки",
+    "validation": "Ошибка валидации",
+    "navigation": "Ошибка навигации",
+    "network": "Сетевая ошибка",
+    "performance": "Производительность",
+    "functional": "Функциональная ошибка",
+    "other": "Прочее",
+}
+
+_ACTION_TYPE_FALLBACK_RU: dict[str, str] = {
+    "tap": "Нажатие",
+    "click": "Нажатие",
+    "input": "Ввод текста",
+    "type": "Ввод текста",
+    "swipe": "Свайп",
+    "scroll": "Прокрутка",
+    "long_press": "Долгое нажатие",
+    "back": "Назад",
+    "wait": "Ожидание",
+    "navigate": "Переход",
+}
+
+_TEST_DATA_CATEGORY_FALLBACK_RU: dict[str, str] = {
+    "auth": "Авторизация",
+    "payment": "Платежи",
+    "personal": "Персональные данные",
+    "general": "Общие",
+}
+
+_APP_CATEGORY_FALLBACK_RU: dict[str, str] = {
+    "integration": "Интеграции",
+    "automation": "Автоматизация",
+    "visualization": "Визуализация",
+    "utility": "Утилиты",
+}
+
+_USER_ROLE_FALLBACK_RU: dict[str, str] = {
+    "admin": "Администратор",
+    "tester": "Тестировщик",
+    "viewer": "Наблюдатель",
+}
+
+
 async def _by_status(session, ws_id, params):
-    r = await session.execute(
-        select(Run.status, func.count(Run.id))
-        .where(Run.workspace_id == ws_id)
-        .group_by(Run.status)
-        .order_by(Run.status)
+    lang = _lang_of(params)
+    sql = text(
+        """
+        SELECT r.status, rs.name, COUNT(r.id) AS c
+        FROM runs r
+        LEFT JOIN ref_run_statuses rs ON rs.code = r.status
+        WHERE r.workspace_id = :ws
+        GROUP BY r.status, rs.name
+        ORDER BY r.status
+        """
     )
-    rows = r.all()
-    status_ru = {
-        "pending": "Ожидают", "running": "В работе", "completed": "Завершено",
-        "failed": "Ошибка", "cancelled": "Отменено",
-    }
+    rows = (await session.execute(sql, {"ws": str(ws_id)})).all()
     return {
-        "categories": [status_ru.get(s or "", s or "—") for s, _ in rows],
-        "series": [{"name": "Запуски", "data": [int(c) for _, c in rows]}],
+        "categories": [
+            localize_ref_label(
+                "run-statuses",
+                code,
+                name or _RUN_STATUS_FALLBACK_RU.get(code or "", code or "—"),
+                lang,
+            )
+            for code, name, _ in rows
+        ],
+        "series": [{"name": _tr(params, "Запуски", "Runs"), "data": [int(c) for _, _, c in rows]}],
     }
 
 
 async def _by_mode(session, ws_id, params):
-    r = await session.execute(
-        select(Run.mode, func.count(Run.id))
-        .where(Run.workspace_id == ws_id)
-        .group_by(Run.mode)
+    lang = _lang_of(params)
+    sql = text(
+        """
+        SELECT r.mode, rm.name, COUNT(r.id) AS c
+        FROM runs r
+        LEFT JOIN ref_exploration_modes rm ON rm.code = r.mode
+        WHERE r.workspace_id = :ws
+        GROUP BY r.mode, rm.name
+        ORDER BY c DESC
+        """
     )
-    rows = r.all()
+    rows = (await session.execute(sql, {"ws": str(ws_id)})).all()
     return {
-        "categories": [str(m or "—") for m, _ in rows],
-        "series": [{"name": "Запуски", "data": [int(c) for _, c in rows]}],
+        "categories": [
+            localize_ref_label(
+                "exploration-modes",
+                code,
+                name or _MODE_FALLBACK_RU.get(code or "", code or "—"),
+                lang,
+            )
+            for code, name, _ in rows
+        ],
+        "series": [{"name": _tr(params, "Запуски", "Runs"), "data": [int(c) for _, _, c in rows]}],
     }
 
 
@@ -317,10 +419,10 @@ async def _by_platform(session, ws_id, params):
         .group_by(Run.platform)
     )
     rows = r.all()
-    platform_ru = {"ios": "iOS", "android": "Android"}
+    platform_ru = {"ios": "iOS", "android": "Android", "desktop": "Desktop", "web": "Web"}
     return {
         "categories": [platform_ru.get(p or "", p or "—") for p, _ in rows],
-        "series": [{"name": "Запуски", "data": [int(c) for _, c in rows]}],
+        "series": [{"name": _tr(params, "Запуски", "Runs"), "data": [int(c) for _, c in rows]}],
     }
 
 
@@ -336,7 +438,7 @@ async def _by_device(session, ws_id, params):
     rows = r.all()
     return {
         "categories": [str(d or "—") for d, _ in rows],
-        "series": [{"name": "Запуски", "data": [int(c) for _, c in rows]}],
+        "series": [{"name": _tr(params, "Запуски", "Runs"), "data": [int(c) for _, c in rows]}],
     }
 
 
@@ -352,7 +454,7 @@ async def _by_bundle(session, ws_id, params):
     rows = r.all()
     return {
         "categories": [str(b or "—") for b, _ in rows],
-        "series": [{"name": "Запуски", "data": [int(c) for _, c in rows]}],
+        "series": [{"name": _tr(params, "Запуски", "Runs"), "data": [int(c) for _, c in rows]}],
     }
 
 
@@ -372,7 +474,7 @@ async def _by_day(session, ws_id, params):
     cats, by = _densify(rows, days)
     return {
         "categories": cats,
-        "series": [{"name": "Запуски", "data": [int(by.get(k, 0)) for k in cats]}],
+        "series": [{"name": _tr(params, "Запуски", "Runs"), "data": [int(by.get(k, 0)) for k in cats]}],
     }
 
 
@@ -409,23 +511,23 @@ def _densify_multi(
     return {"categories": out_cats, "series": series}
 
 
-def _kpi_two_point(name: str, baseline: float | int, current: float | int) -> dict[str, Any]:
+def _kpi_two_point(
+    name: str, baseline: float | int, current: float | int, lang: str = "ru",
+) -> dict[str, Any]:
     """Pack a (baseline, current) pair into the standard
-    {categories, series} payload that StatWidget knows how to read.
-    Categories are user-facing labels; values come straight from the
-    DB. The widget renders ``current`` big and the delta to baseline
-    as the trend arrow."""
+    {categories, series} payload that StatWidget knows how to read."""
+    cats = (
+        ["Previous period", "Current period"]
+        if lang == "en"
+        else ["Прошлый период", "Текущий период"]
+    )
     return {
-        "categories": ["Прошлый период", "Текущий период"],
+        "categories": cats,
         "series": [{"name": name, "data": [int(baseline), int(current)]}],
     }
 
 
 async def _runs_total_last_n_days(session, ws_id, params):
-    """Two COUNT(*) windows: current N days vs the previous N days.
-    Two points fit StatWidget perfectly — no need to gen 14 daily
-    values just to display a single number with a trend arrow.
-    """
     days = max(1, min(int(params.get("days", 7)), 90))
     now = datetime.now(timezone.utc)
     cur_from = now - timedelta(days=days)
@@ -443,13 +545,12 @@ async def _runs_total_last_n_days(session, ws_id, params):
     row = (await session.execute(sql, {
         "ws": str(ws_id), "cur_from": cur_from, "prev_from": prev_from,
     })).first()
-    return _kpi_two_point("Запуски", row[1] or 0, row[0] or 0)
+    return _kpi_two_point(
+        _tr(params, "Запуски", "Runs"), row[1] or 0, row[0] or 0, _lang_of(params)
+    )
 
 
 async def _runs_success_rate_current(session, ws_id, params):
-    """Percent of completed runs over the last N days, with the same
-    metric for the previous N days as baseline. Pair this with a
-    progress widget (target=100) for a 0-100% gauge."""
     days = max(1, min(int(params.get("days", 7)), 90))
     now = datetime.now(timezone.utc)
     cur_from = now - timedelta(days=days)
@@ -478,13 +579,17 @@ async def _runs_success_rate_current(session, ws_id, params):
     row = (await session.execute(sql, {
         "ws": str(ws_id), "cur_from": cur_from, "prev_from": prev_from,
     })).first()
-    return _kpi_two_point("Успешных, %", row[1] or 0, row[0] or 0)
+    return _kpi_two_point(
+        _tr(params, "Успешных, %", "Success rate, %"),
+        row[1] or 0,
+        row[0] or 0,
+        _lang_of(params),
+    )
 
 
 async def _defects_active_count(session, ws_id, params):
-    """Count of defects created over the last N days, with the prior
-    N-day window as baseline. ``defects`` doesn't yet have a closed
-    state — once that lands, swap to filtering open ones."""
+    """Count of active (non-closed, non-false-positive) defects created over
+    the last N days, with the prior N-day window as baseline."""
     days = max(1, min(int(params.get("days", 7)), 90))
     now = datetime.now(timezone.utc)
     cur_from = now - timedelta(days=days)
@@ -497,32 +602,31 @@ async def _defects_active_count(session, ws_id, params):
                            AND d.created_at <  :cur_from)   AS prev
         FROM defects d JOIN runs r ON r.id = d.run_id
         WHERE r.workspace_id = :ws
+          AND COALESCE(d.status, 'open') NOT IN ('false_positive', 'resolved', 'wont_fix')
         """
     )
     row = (await session.execute(sql, {
         "ws": str(ws_id), "cur_from": cur_from, "prev_from": prev_from,
     })).first()
-    return _kpi_two_point("Дефекты", row[1] or 0, row[0] or 0)
+    return _kpi_two_point(
+        _tr(params, "Дефекты", "Defects"), row[1] or 0, row[0] or 0, _lang_of(params)
+    )
 
 
 async def _apps_installs_total(session, ws_id, params):
-    """Single-point KPI: total app installations in the workspace.
-    Used by stat-widget without a trend arrow (only one data point)."""
+    """Single-point KPI: total app installations in the workspace."""
     sql = text(
         "SELECT COUNT(*) FROM app_installations WHERE workspace_id = :ws"
     )
     n = (await session.execute(sql, {"ws": str(ws_id)})).scalar() or 0
     return {
-        "categories": ["Всего"],
-        "series": [{"name": "Установки", "data": [int(n)]}],
+        "categories": [_tr(params, "Всего", "Total")],
+        "series": [{"name": _tr(params, "Установки", "Installs"), "data": [int(n)]}],
     }
 
 
 async def _users_active_count(session, ws_id, params):
-    """Single-point KPI: active users in the workspace. ``is_active``
-    is a global flag on the user row — there's no per-workspace
-    activity flag yet, so this counts global-active users who are
-    members of this workspace."""
+    """Single-point KPI: active users in the workspace."""
     sql = text(
         """
         SELECT COUNT(DISTINCT u.id)
@@ -533,12 +637,13 @@ async def _users_active_count(session, ws_id, params):
     )
     n = (await session.execute(sql, {"ws": str(ws_id)})).scalar() or 0
     return {
-        "categories": ["Активные"],
-        "series": [{"name": "Пользователи", "data": [int(n)]}],
+        "categories": [_tr(params, "Активные", "Active")],
+        "series": [{"name": _tr(params, "Пользователи", "Users"), "data": [int(n)]}],
     }
 
 
 async def _by_day_by_status(session, ws_id, params):
+    lang = _lang_of(params)
     days = int(params.get("days", 14))
     cutoff = datetime.now(timezone.utc) - timedelta(days=days)
     sql = text(
@@ -552,15 +657,34 @@ async def _by_day_by_status(session, ws_id, params):
         """
     )
     rows = (await session.execute(sql, {"ws": str(ws_id), "cutoff": cutoff})).all()
-    status_order = ["running", "completed", "failed", "cancelled", "pending"]
-    status_ru = {
-        "pending": "Ожидают", "running": "В работе", "completed": "Завершено",
-        "failed": "Ошибка", "cancelled": "Отменено",
+    ref_rows = (
+        await session.execute(text("SELECT code, name FROM ref_run_statuses"))
+    ).all()
+    ref_map = {code: name for code, name in ref_rows}
+    status_order = ["running", "completed", "failed", "cancelled", "queued", "pending"]
+    present_codes = {r[1] for r in rows if r[1]}
+    status_order = [
+        c for c in status_order
+        if c in present_codes or c in ("running", "completed", "failed", "cancelled", "pending")
+    ]
+    if "queued" in present_codes and "pending" not in present_codes:
+        status_order = [c for c in status_order if c != "pending"]
+    elif "queued" not in present_codes:
+        status_order = [c for c in status_order if c != "queued"]
+    status_labels = {
+        code: localize_ref_label(
+            "run-statuses",
+            code,
+            ref_map.get(code) or _RUN_STATUS_FALLBACK_RU.get(code, code),
+            lang,
+        )
+        for code in status_order
     }
-    return _densify_multi(rows, days, status_order, status_ru)
+    return _densify_multi(rows, days, status_order, status_labels)
 
 
 async def _by_day_by_mode(session, ws_id, params):
+    lang = _lang_of(params)
     days = int(params.get("days", 14))
     cutoff = datetime.now(timezone.utc) - timedelta(days=days)
     sql = text(
@@ -574,8 +698,17 @@ async def _by_day_by_mode(session, ws_id, params):
         """
     )
     rows = (await session.execute(sql, {"ws": str(ws_id), "cutoff": cutoff})).all()
+    ref_rows = (
+        await session.execute(text("SELECT code, name FROM ref_exploration_modes"))
+    ).all()
+    ref_map = {code: name for code, name in ref_rows}
     mode_order = ["ai", "mc", "hybrid", "—"]
-    mode_labels = {"ai": "AI", "mc": "MC (MCTS)", "hybrid": "Hybrid", "—": "Без режима"}
+    mode_labels = {
+        "ai": localize_ref_label("exploration-modes", "ai", ref_map.get("ai") or _MODE_FALLBACK_RU["ai"], lang),
+        "mc": localize_ref_label("exploration-modes", "mc", ref_map.get("mc") or _MODE_FALLBACK_RU["mc"], lang),
+        "hybrid": localize_ref_label("exploration-modes", "hybrid", ref_map.get("hybrid") or _MODE_FALLBACK_RU["hybrid"], lang),
+        "—": _tr(params, "Без режима", "No mode"),
+    }
     return _densify_multi(rows, days, mode_order, mode_labels)
 
 
@@ -593,7 +726,7 @@ async def _by_hour_of_day(session, ws_id, params):
     by = {int(h): int(c) for h, c in rows}
     return {
         "categories": [f"{h:02d}:00" for h in range(24)],
-        "series": [{"name": "Запуски", "data": [by.get(h, 0) for h in range(24)]}],
+        "series": [{"name": _tr(params, "Запуски", "Runs"), "data": [by.get(h, 0) for h in range(24)]}],
     }
 
 
@@ -615,7 +748,7 @@ async def _duration_by_day(session, ws_id, params):
     return {
         "categories": cats,
         "series": [{
-            "name": "Секунды",
+            "name": _tr(params, "Секунды", "Seconds"),
             "data": [round(by.get(k, 0), 1) for k in cats],
         }],
     }
@@ -639,15 +772,17 @@ async def _duration_distribution(session, ws_id, params):
         """
     )
     row = (await session.execute(sql, {"ws": str(ws_id)})).first()
+    cat_lbl = _tr(params, "Все запуски", "All runs")
+    ser_lbl = _tr(params, "Длительность (сек)", "Duration (s)")
     if not row or row[0] is None:
-        return {"categories": ["Все запуски"], "series": [{"name": "Длительность (сек)", "data": []}]}
+        return {"categories": [cat_lbl], "series": [{"name": ser_lbl, "data": []}]}
     stats = [round(float(v), 1) for v in row]
     return {
-        "categories": ["Все запуски"],
+        "categories": [cat_lbl],
         "series": [
             {
-                "name": "Длительность (сек)",
-                "data": [{"x": "Все запуски", "y": stats}],
+                "name": ser_lbl,
+                "data": [{"x": cat_lbl, "y": stats}],
             }
         ],
     }
@@ -669,7 +804,7 @@ async def _success_rate_by_day(session, ws_id, params):
     cats, by = _densify(rows, days)
     return {
         "categories": cats,
-        "series": [{"name": "% успешных", "data": [round(by.get(k, 0), 1) for k in cats]}],
+        "series": [{"name": _tr(params, "% успешных", "Success rate, %"), "data": [round(by.get(k, 0), 1) for k in cats]}],
     }
 
 
@@ -692,32 +827,56 @@ async def _avg_steps_by_day(session, ws_id, params):
     cats, by = _densify(rows, days)
     return {
         "categories": cats,
-        "series": [{"name": "Среднее шагов", "data": [round(by.get(k, 0), 1) for k in cats]}],
+        "series": [{"name": _tr(params, "Среднее шагов", "Avg steps"), "data": [round(by.get(k, 0), 1) for k in cats]}],
     }
 
 
 async def _runs_recent(session, ws_id, params):
+    lang = _lang_of(params)
     limit = max(1, min(int(params.get("limit", 10)), 200))
-    r = await session.execute(
-        select(Run.id, Run.status, Run.mode, Run.bundle_id, Run.started_at, Run.finished_at)
-        .where(Run.workspace_id == ws_id)
-        .order_by(Run.started_at.desc().nulls_last())
-        .limit(limit)
+    sql = text(
+        """
+        SELECT r.started_at,
+               r.status,
+               rs.name AS status_name,
+               r.mode,
+               rm.name AS mode_name,
+               r.bundle_id,
+               r.finished_at
+        FROM runs r
+        LEFT JOIN ref_run_statuses rs ON rs.code = r.status
+        LEFT JOIN ref_exploration_modes rm ON rm.code = r.mode
+        WHERE r.workspace_id = :ws
+        ORDER BY r.started_at DESC NULLS LAST
+        LIMIT :lim
+        """
     )
-    rows = r.all()
+    rows = (await session.execute(sql, {"ws": str(ws_id), "lim": limit})).all()
     return {
         "is_tabular": True,
         "columns": [
-            {"code": "started_at", "name": "Начало"},
-            {"code": "status",     "name": "Статус"},
-            {"code": "mode",       "name": "Режим"},
-            {"code": "bundle_id",  "name": "Приложение"},
-            {"code": "duration",   "name": "Длительность"},
+            {"code": "started_at", "name": _tr(params, "Начало", "Started")},
+            {"code": "status",     "name": _tr(params, "Статус", "Status")},
+            {"code": "mode",       "name": _tr(params, "Режим", "Mode")},
+            {"code": "bundle_id",  "name": _tr(params, "Приложение", "Application")},
+            {"code": "duration",   "name": _tr(params, "Длительность", "Duration (s)")},
         ],
         "rows": [
             [
                 row.started_at.isoformat() if row.started_at else None,
-                row.status, row.mode, row.bundle_id,
+                localize_ref_label(
+                    "run-statuses",
+                    row.status,
+                    row.status_name or _RUN_STATUS_FALLBACK_RU.get(row.status or "", row.status or "—"),
+                    lang,
+                ),
+                localize_ref_label(
+                    "exploration-modes",
+                    row.mode,
+                    row.mode_name or _MODE_FALLBACK_RU.get(row.mode or "", row.mode or "—"),
+                    lang,
+                ),
+                row.bundle_id,
                 (round((row.finished_at - row.started_at).total_seconds(), 1)
                  if (row.started_at and row.finished_at) else None),
             ]
@@ -727,40 +886,55 @@ async def _runs_recent(session, ws_id, params):
 
 
 async def _defects_by_priority(session, ws_id, params):
-    # PER-120: priority is a FK to ref_defect_priorities. Use the
-    # reference row's `name` for the chart label and its `sort_order`
-    # for ordering so the chart matches the admin-edited scale.
+    lang = _lang_of(params)
     sql = text(
         """
-        SELECT p.name AS prio_name, p.sort_order AS prio_order, COUNT(*) AS c
+        SELECT p.code AS prio_code, p.name AS prio_name, p.sort_order AS prio_order, COUNT(*) AS c
         FROM defects d
         JOIN runs r ON r.id = d.run_id
         JOIN ref_defect_priorities p ON p.id = d.priority_id
         WHERE r.workspace_id = :ws
-        GROUP BY p.name, p.sort_order
+          AND COALESCE(d.status, 'open') != 'false_positive'
+        GROUP BY p.code, p.name, p.sort_order
         ORDER BY p.sort_order
         """
     )
     rows = (await session.execute(sql, {"ws": str(ws_id)})).all()
     return {
-        "categories": [str(name or "—") for name, _so, _c in rows],
-        "series": [{"name": "Дефекты", "data": [int(c) for _n, _so, c in rows]}],
+        "categories": [
+            localize_ref_label("defect-priorities", pcode, str(name or "—"), lang)
+            for pcode, name, _so, _c in rows
+        ],
+        "series": [{"name": _tr(params, "Дефекты", "Defects"), "data": [int(c) for _pc, _n, _so, c in rows]}],
     }
 
 
 async def _defects_by_kind(session, ws_id, params):
+    lang = _lang_of(params)
     sql = text(
         """
-        SELECT d.kind, COUNT(*) FROM defects d
+        SELECT d.kind, rdk.name AS kind_name, COUNT(*) AS c
+        FROM defects d
         JOIN runs r ON r.id = d.run_id
+        LEFT JOIN ref_defect_kinds rdk ON rdk.code = d.kind
         WHERE r.workspace_id = :ws
-        GROUP BY d.kind ORDER BY COUNT(*) DESC
+          AND COALESCE(d.status, 'open') != 'false_positive'
+        GROUP BY d.kind, rdk.name
+        ORDER BY c DESC
         """
     )
     rows = (await session.execute(sql, {"ws": str(ws_id)})).all()
     return {
-        "categories": [str(k or "—") for k, _ in rows],
-        "series": [{"name": "Дефекты", "data": [int(c) for _, c in rows]}],
+        "categories": [
+            localize_ref_label(
+                "defect-kinds",
+                k,
+                kname or _DEFECT_KIND_FALLBACK_RU.get(k or "", k or "—"),
+                lang,
+            )
+            for k, kname, _ in rows
+        ],
+        "series": [{"name": _tr(params, "Дефекты", "Defects"), "data": [int(c) for _, _, c in rows]}],
     }
 
 
@@ -772,6 +946,7 @@ async def _defects_by_day(session, ws_id, params):
         SELECT DATE_TRUNC('day', d.created_at AT TIME ZONE 'UTC') AS day, COUNT(*)
         FROM defects d JOIN runs r ON r.id = d.run_id
         WHERE r.workspace_id = :ws AND d.created_at >= :cutoff
+          AND COALESCE(d.status, 'open') != 'false_positive'
         GROUP BY day ORDER BY day
         """
     )
@@ -779,16 +954,14 @@ async def _defects_by_day(session, ws_id, params):
     cats, by = _densify(rows, days)
     return {
         "categories": cats,
-        "series": [{"name": "Дефекты", "data": [int(by.get(k, 0)) for k in cats]}],
+        "series": [{"name": _tr(params, "Дефекты", "Defects"), "data": [int(by.get(k, 0)) for k in cats]}],
     }
 
 
 async def _defects_by_day_by_priority(session, ws_id, params):
+    lang = _lang_of(params)
     days = int(params.get("days", 14))
     cutoff = datetime.now(timezone.utc) - timedelta(days=days)
-    # PER-120: group by the reference row's code, label with name.
-    # priority_id is NOT NULL on defects so the "Без приоритета"
-    # fallback isn't needed any more — every row points at a real row.
     sql = text(
         """
         SELECT DATE_TRUNC('day', d.created_at AT TIME ZONE 'UTC') AS day,
@@ -798,14 +971,12 @@ async def _defects_by_day_by_priority(session, ws_id, params):
         JOIN runs r ON r.id = d.run_id
         JOIN ref_defect_priorities p ON p.id = d.priority_id
         WHERE r.workspace_id = :ws AND d.created_at >= :cutoff
+          AND COALESCE(d.status, 'open') != 'false_positive'
         GROUP BY day, p.code, p.sort_order
         ORDER BY day, p.sort_order
         """
     )
     rows = (await session.execute(sql, {"ws": str(ws_id), "cutoff": cutoff})).all()
-    # Build the ordered list of priority codes + their human-readable
-    # labels straight from the reference table so the chart matches
-    # what admins see in the editor (no hardcoded P0/P1 strings here).
     ref_rows = (
         await session.execute(
             text(
@@ -815,7 +986,10 @@ async def _defects_by_day_by_priority(session, ws_id, params):
         )
     ).all()
     prio_order = [code for code, _name in ref_rows]
-    labels = {code: name for code, name in ref_rows}
+    labels = {
+        code: localize_ref_label("defect-priorities", code, name, lang)
+        for code, name in ref_rows
+    }
     return _densify_multi(rows, days, prio_order, labels)
 
 
@@ -826,26 +1000,27 @@ async def _defects_top_screens(session, ws_id, params):
         SELECT COALESCE(d.screen_name, '—') AS screen, COUNT(*) AS c
         FROM defects d JOIN runs r ON r.id = d.run_id
         WHERE r.workspace_id = :ws
+          AND COALESCE(d.status, 'open') != 'false_positive'
         GROUP BY screen ORDER BY c DESC LIMIT :lim
         """
     )
     rows = (await session.execute(sql, {"ws": str(ws_id), "lim": limit})).all()
     return {
         "categories": [str(n) for n, _ in rows],
-        "series": [{"name": "Дефекты", "data": [int(c) for _, c in rows]}],
+        "series": [{"name": _tr(params, "Дефекты", "Defects"), "data": [int(c) for _, c in rows]}],
     }
 
 
 async def _defects_recent(session, ws_id, params):
+    lang = _lang_of(params)
     limit = max(1, min(int(params.get("limit", 10)), 200))
-    # PER-120: select the priority name from the reference table
-    # instead of the deleted varchar column.
     sql = text(
         """
-        SELECT d.created_at, p.name, d.kind, d.title, d.screen_name
+        SELECT d.created_at, p.code, p.name, d.kind, rdk.name AS kind_name, d.title, d.screen_name
         FROM defects d
         JOIN runs r ON r.id = d.run_id
         JOIN ref_defect_priorities p ON p.id = d.priority_id
+        LEFT JOIN ref_defect_kinds rdk ON rdk.code = d.kind
         WHERE r.workspace_id = :ws
         ORDER BY d.created_at DESC LIMIT :lim
         """
@@ -854,16 +1029,24 @@ async def _defects_recent(session, ws_id, params):
     return {
         "is_tabular": True,
         "columns": [
-            {"code": "created_at", "name": "Когда"},
-            {"code": "priority",   "name": "Приоритет"},
-            {"code": "kind",       "name": "Тип"},
-            {"code": "title",      "name": "Заголовок"},
-            {"code": "screen",     "name": "Экран"},
+            {"code": "created_at", "name": _tr(params, "Когда", "Detected at")},
+            {"code": "priority",   "name": _tr(params, "Приоритет", "Priority")},
+            {"code": "kind",       "name": _tr(params, "Тип", "Kind")},
+            {"code": "title",      "name": _tr(params, "Заголовок", "Title")},
+            {"code": "screen",     "name": _tr(params, "Экран", "Screen")},
         ],
         "rows": [
             [
                 row[0].isoformat() if row[0] else None,
-                row[1], row[2], row[3], row[4],
+                localize_ref_label("defect-priorities", row[1], row[2], lang),
+                localize_ref_label(
+                    "defect-kinds",
+                    row[3],
+                    row[4] or _DEFECT_KIND_FALLBACK_RU.get(row[3] or "", row[3] or "—"),
+                    lang,
+                ),
+                row[5],
+                row[6],
             ]
             for row in rows
         ],
@@ -872,6 +1055,25 @@ async def _defects_recent(session, ws_id, params):
 
 async def _screens_top_by_run(session, ws_id, params):
     limit = max(1, min(int(params.get("limit", 10)), 50))
+    run_prefix = _tr(params, "Запуск", "Run")
+    ser_name = _tr(params, "Экранов", "Screens")
+    if "title" in Run.__table__.columns:
+        sql = text(
+            """
+            SELECT r.id, r.title, COUNT(s.id) AS c
+            FROM runs r LEFT JOIN screens s ON s.run_id = r.id
+            WHERE r.workspace_id = :ws
+            GROUP BY r.id, r.title ORDER BY c DESC LIMIT :lim
+            """
+        )
+        rows = (await session.execute(sql, {"ws": str(ws_id), "lim": limit})).all()
+        return {
+            "categories": [
+                (str(rtitle).strip() if (rtitle and str(rtitle).strip()) else f"{run_prefix} {str(rid)[:8]}")
+                for rid, rtitle, _ in rows
+            ],
+            "series": [{"name": ser_name, "data": [int(c) for _, _, c in rows]}],
+        }
     sql = text(
         """
         SELECT r.id, COUNT(s.id) AS c
@@ -882,8 +1084,8 @@ async def _screens_top_by_run(session, ws_id, params):
     )
     rows = (await session.execute(sql, {"ws": str(ws_id), "lim": limit})).all()
     return {
-        "categories": [f"Run {str(rid)[:8]}" for rid, _ in rows],
-        "series": [{"name": "Экранов", "data": [int(c) for _, c in rows]}],
+        "categories": [f"{run_prefix} {str(rid)[:8]}" for rid, _ in rows],
+        "series": [{"name": ser_name, "data": [int(c) for _, c in rows]}],
     }
 
 
@@ -900,23 +1102,35 @@ async def _screens_top_by_visits(session, ws_id, params):
     rows = (await session.execute(sql, {"ws": str(ws_id), "lim": limit})).all()
     return {
         "categories": [str(n) for n, _ in rows],
-        "series": [{"name": "Визитов", "data": [int(v or 0) for _, v in rows]}],
+        "series": [{"name": _tr(params, "Визитов", "Visits"), "data": [int(v or 0) for _, v in rows]}],
     }
 
 
 async def _edges_by_action_type(session, ws_id, params):
+    lang = _lang_of(params)
     sql = text(
         """
-        SELECT e.action_type, COUNT(*) AS c
-        FROM edges e JOIN runs r ON r.id = e.run_id
+        SELECT e.action_type, rat.name AS action_name, COUNT(*) AS c
+        FROM edges e
+        JOIN runs r ON r.id = e.run_id
+        LEFT JOIN ref_action_types rat ON rat.code = e.action_type
         WHERE r.workspace_id = :ws
-        GROUP BY e.action_type ORDER BY c DESC
+        GROUP BY e.action_type, rat.name
+        ORDER BY c DESC
         """
     )
     rows = (await session.execute(sql, {"ws": str(ws_id)})).all()
     return {
-        "categories": [str(a or "—") for a, _ in rows],
-        "series": [{"name": "Переходы", "data": [int(c) for _, c in rows]}],
+        "categories": [
+            localize_ref_label(
+                "action-types",
+                a,
+                aname or _ACTION_TYPE_FALLBACK_RU.get(a or "", a or "—"),
+                lang,
+            )
+            for a, aname, _ in rows
+        ],
+        "series": [{"name": _tr(params, "Переходы", "Transitions"), "data": [int(c) for _, _, c in rows]}],
     }
 
 
@@ -932,8 +1146,8 @@ async def _edges_success_ratio(session, ws_id, params):
     rows = (await session.execute(sql, {"ws": str(ws_id)})).all()
     by = {bool(k): int(v) for k, v in rows}
     return {
-        "categories": ["Успешные", "Неудачные"],
-        "series": [{"name": "Переходы", "data": [by.get(True, 0), by.get(False, 0)]}],
+        "categories": [_tr(params, "Успешные", "Succeeded"), _tr(params, "Неудачные", "Failed")],
+        "series": [{"name": _tr(params, "Переходы", "Transitions"), "data": [by.get(True, 0), by.get(False, 0)]}],
     }
 
 
@@ -947,8 +1161,8 @@ async def _scenarios_by_active(session, ws_id, params):
     rows = (await session.execute(sql, {"ws": str(ws_id)})).all()
     by = {bool(k): int(v) for k, v in rows}
     return {
-        "categories": ["Активные", "Отключённые"],
-        "series": [{"name": "Сценарии", "data": [by.get(True, 0), by.get(False, 0)]}],
+        "categories": [_tr(params, "Активные", "Active"), _tr(params, "Отключённые", "Disabled")],
+        "series": [{"name": _tr(params, "Сценарии", "Scenarios"), "data": [by.get(True, 0), by.get(False, 0)]}],
     }
 
 
@@ -962,49 +1176,73 @@ async def _scenarios_recent(session, ws_id, params):
         """
     )
     rows = (await session.execute(sql, {"ws": str(ws_id), "lim": limit})).all()
+    yes_lbl = _tr(params, "да", "yes")
+    no_lbl = _tr(params, "нет", "no")
     return {
         "is_tabular": True,
         "columns": [
-            {"code": "title",   "name": "Название"},
-            {"code": "active",  "name": "Активен"},
-            {"code": "touched", "name": "Изменён"},
+            {"code": "title",   "name": _tr(params, "Название", "Title")},
+            {"code": "active",  "name": _tr(params, "Активен", "Active")},
+            {"code": "touched", "name": _tr(params, "Изменён", "Updated")},
         ],
         "rows": [
-            [row[0], "да" if row[1] else "нет", row[2].isoformat() if row[2] else None]
+            [row[0], yes_lbl if row[1] else no_lbl, row[2].isoformat() if row[2] else None]
             for row in rows
         ],
     }
 
 
 async def _test_data_by_category(session, ws_id, params):
+    lang = _lang_of(params)
     sql = text(
         """
-        SELECT COALESCE(category, '—'), COUNT(*)
-        FROM test_data WHERE workspace_id = :ws
-        GROUP BY category ORDER BY COUNT(*) DESC
+        SELECT td.category, rtd.name AS cat_name, COUNT(*) AS c
+        FROM test_data td
+        LEFT JOIN ref_test_data_types rtd ON rtd.code = td.category
+        WHERE td.workspace_id = :ws
+        GROUP BY td.category, rtd.name
+        ORDER BY c DESC
         """
     )
     rows = (await session.execute(sql, {"ws": str(ws_id)})).all()
     return {
-        "categories": [str(c) for c, _ in rows],
-        "series": [{"name": "Записи", "data": [int(c) for _, c in rows]}],
+        "categories": [
+            localize_ref_label(
+                "test-data-types",
+                cat,
+                cname or _TEST_DATA_CATEGORY_FALLBACK_RU.get(cat or "", cat or "—"),
+                lang,
+            )
+            for cat, cname, _ in rows
+        ],
+        "series": [{"name": _tr(params, "Записи", "Entries"), "data": [int(c) for _, _, c in rows]}],
     }
 
 
 async def _apps_by_category(session, ws_id, params):
-    # Apps are global; no workspace filter. ``ws_id`` is accepted for
-    # signature compat.
+    lang = _lang_of(params)
     sql = text(
         """
-        SELECT category, COUNT(*) FROM app_packages
-        WHERE approval_status = 'approved'
-        GROUP BY category ORDER BY COUNT(*) DESC
+        SELECT ap.category, rac.name AS cat_name, COUNT(*) AS c
+        FROM app_packages ap
+        LEFT JOIN ref_app_categories rac ON rac.code = ap.category
+        WHERE ap.approval_status = 'approved'
+        GROUP BY ap.category, rac.name
+        ORDER BY c DESC
         """
     )
     rows = (await session.execute(sql)).all()
     return {
-        "categories": [str(c or "—") for c, _ in rows],
-        "series": [{"name": "Приложений", "data": [int(c) for _, c in rows]}],
+        "categories": [
+            localize_ref_label(
+                "app-categories",
+                cat,
+                cname or _APP_CATEGORY_FALLBACK_RU.get(cat or "", cat or "—"),
+                lang,
+            )
+            for cat, cname, _ in rows
+        ],
+        "series": [{"name": _tr(params, "Приложений", "Apps"), "data": [int(c) for _, _, c in rows]}],
     }
 
 
@@ -1022,42 +1260,62 @@ async def _apps_installs_top(session, ws_id, params):
     rows = (await session.execute(sql, {"ws": str(ws_id), "lim": limit})).all()
     return {
         "categories": [str(n) for n, _ in rows],
-        "series": [{"name": "Установок", "data": [int(c) for _, c in rows]}],
+        "series": [{"name": _tr(params, "Установок", "Installs"), "data": [int(c) for _, c in rows]}],
     }
 
 
 async def _users_by_role(session, ws_id, params):
+    lang = _lang_of(params)
     sql = text(
         """
-        SELECT COALESCE(r.name, u.role) AS role_name, COUNT(u.id)
+        SELECT r.code AS role_code, r.name AS role_name, u.role AS legacy_role, COUNT(u.id) AS c
         FROM users u LEFT JOIN roles r ON r.id = u.role_id
-        GROUP BY role_name ORDER BY COUNT(u.id) DESC
+        GROUP BY r.code, r.name, u.role ORDER BY c DESC
         """
     )
     rows = (await session.execute(sql)).all()
+    merged: dict[str, int] = {}
+    for rcode, rname, lrole, cnt in rows:
+        eff_code = (rcode or lrole or "").strip().lower()
+        if lang == "en" and eff_code in ROLES_EN:
+            label = ROLES_EN[eff_code][0]
+        else:
+            label = rname or _USER_ROLE_FALLBACK_RU.get(lrole or "", lrole or "—")
+        merged[label] = merged.get(label, 0) + int(cnt)
+    sorted_items = sorted(merged.items(), key=lambda kv: kv[1], reverse=True)
     return {
-        "categories": [str(n or "—") for n, _ in rows],
-        "series": [{"name": "Пользователи", "data": [int(c) for _, c in rows]}],
+        "categories": [k for k, _ in sorted_items],
+        "series": [{"name": _tr(params, "Пользователи", "Users"), "data": [v for _, v in sorted_items]}],
     }
 
 
 async def _feedback_by_status(session, ws_id, params):
+    lang = _lang_of(params)
     sql = text("SELECT status, COUNT(*) FROM feedback_tickets GROUP BY status")
     rows = (await session.execute(sql)).all()
-    status_ru = {"new": "Новые", "in_progress": "В работе", "closed": "Закрытые"}
+    status_map = (
+        {"new": "New", "in_progress": "In progress", "closed": "Closed"}
+        if lang == "en"
+        else {"new": "Новые", "in_progress": "В работе", "closed": "Закрытые"}
+    )
     return {
-        "categories": [status_ru.get(s or "", s or "—") for s, _ in rows],
-        "series": [{"name": "Обращения", "data": [int(c) for _, c in rows]}],
+        "categories": [status_map.get(s or "", s or "—") for s, _ in rows],
+        "series": [{"name": _tr(params, "Обращения", "Tickets"), "data": [int(c) for _, c in rows]}],
     }
 
 
 async def _feedback_by_kind(session, ws_id, params):
+    lang = _lang_of(params)
     sql = text("SELECT kind, COUNT(*) FROM feedback_tickets GROUP BY kind")
     rows = (await session.execute(sql)).all()
-    kind_ru = {"bug": "Баг", "question": "Вопрос", "proposal": "Предложение", "other": "Другое"}
+    kind_map = (
+        {"bug": "Bug", "question": "Question", "proposal": "Proposal", "other": "Other"}
+        if lang == "en"
+        else {"bug": "Баг", "question": "Вопрос", "proposal": "Предложение", "other": "Другое"}
+    )
     return {
-        "categories": [kind_ru.get(s or "", s or "—") for s, _ in rows],
-        "series": [{"name": "Обращения", "data": [int(c) for _, c in rows]}],
+        "categories": [kind_map.get(s or "", s or "—") for s, _ in rows],
+        "series": [{"name": _tr(params, "Обращения", "Tickets"), "data": [int(c) for _, c in rows]}],
     }
 
 
@@ -1107,12 +1365,16 @@ async def resolve(
     workspace_id: UUID,
     params: dict[str, Any] | None,
     session: AsyncSession,
+    *,
+    lang: str = "ru",
 ) -> DatasourcePayload:
     handler = HANDLERS.get(code)
     if handler is None:
         return {"categories": [], "series": [{"name": "—", "data": []}]}
+    eff_params = dict(params or {})
+    eff_params["_lang"] = lang
     try:
-        return await handler(session, workspace_id, params or {})
+        return await handler(session, workspace_id, eff_params)
     except Exception as e:  # noqa: BLE001
         import logging
         logging.getLogger(__name__).exception(
@@ -1120,6 +1382,6 @@ async def resolve(
         )
         return {
             "categories": [],
-            "series": [{"name": "ошибка", "data": []}],
+            "series": [{"name": "error" if lang == "en" else "ошибка", "data": []}],
             "error": str(e),
         }

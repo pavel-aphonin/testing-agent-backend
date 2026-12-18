@@ -69,7 +69,7 @@ async def change_my_password(
     if not is_valid:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Current password is incorrect",
+            detail="Текущий пароль введён неверно",
         )
 
     user.hashed_password = user_manager.password_helper.hash(payload.new_password)
@@ -106,7 +106,7 @@ async def change_my_email(
     if not is_valid:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Current password is incorrect",
+            detail="Текущий пароль введён неверно",
         )
 
     new_email = payload.new_email.strip().lower()
@@ -123,7 +123,7 @@ async def change_my_email(
     if clash is not None:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
-            detail="This email is already taken by another account",
+            detail="Этот адрес эл. почты уже используется другой учётной записью",
         )
 
     user.email = new_email

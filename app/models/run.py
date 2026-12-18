@@ -73,6 +73,7 @@ class Run(Base):
         nullable=True,
     )
     max_steps: Mapped[int] = mapped_column(Integer, default=200, nullable=False)
+    parallel_workers: Mapped[int] = mapped_column(Integer, default=1, nullable=False)
     c_puct: Mapped[float] = mapped_column(default=2.0, nullable=False)
     rollout_depth: Mapped[int] = mapped_column(Integer, default=5, nullable=False)
 
@@ -107,6 +108,14 @@ class Run(Base):
     # operator picks one path per run.
     baseline_udid: Mapped[str | None] = mapped_column(
         String(64), nullable=True,
+    )
+    save_baseline_name: Mapped[str | None] = mapped_column(
+        String(200), nullable=True,
+    )
+    auth_scenario_id: Mapped[UUID | None] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("scenarios.id", ondelete="SET NULL"),
+        nullable=True,
     )
 
     # PER-40 / PER-41: a re-run of a previously-recorded path. When set,
@@ -144,6 +153,11 @@ class Run(Base):
     # prepends them to the agent's action queue (or injects into the prompt
     # depending on mode). See schemas/scenario.py for the step format.
     scenario_ids: Mapped[list[str] | None] = mapped_column(JSON, nullable=True)
+
+    # Explicit vault entries (``test_data.id`` UUID strings) the operator
+    # checked at run start. ``[]`` = agent receives zero vault entries;
+    # ``None`` = legacy run created before per-run vault selection existed.
+    test_data_ids: Mapped[list[str] | None] = mapped_column(JSON, nullable=True)
 
     # When true, the agent's system prompt includes per-field-type validation
     # variants (empty / overflow / XSS / SQL injection / unicode) so it

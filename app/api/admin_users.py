@@ -41,7 +41,7 @@ async def create_user(
     # Validate role_id exists
     role = await session.get(Role, payload.role_id)
     if role is None:
-        raise HTTPException(status_code=422, detail="Role not found")
+        raise HTTPException(status_code=422, detail="Роль не найдена")
 
     user_db = SQLAlchemyUserDatabase(session, User)
     user_manager = UserManager(user_db)
@@ -61,7 +61,7 @@ async def create_user(
     except UserAlreadyExists as exc:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
-            detail="A user with this email already exists",
+            detail="Пользователь с таким адресом эл. почты уже существует",
         ) from exc
 
     # Set role_id (fastapi-users doesn't know about it)
@@ -84,19 +84,22 @@ async def update_user(
     result = await session.execute(select(User).where(User.id == user_id))
     target = result.scalar_one_or_none()
     if target is None:
-        raise HTTPException(status_code=404, detail="User not found")
+        raise HTTPException(status_code=404, detail="Пользователь не найден")
 
     if payload.role_id is not None:
         role = await session.get(Role, payload.role_id)
         if role is None:
-            raise HTTPException(status_code=422, detail="Role not found")
+            raise HTTPException(status_code=422, detail="Роль не найдена")
         target.role_id = payload.role_id
         target.role = role.code
         target.is_superuser = role.code == "admin"
 
     if payload.is_active is not None:
         if target.id == admin.id and payload.is_active is False:
-            raise HTTPException(status_code=400, detail="Cannot deactivate yourself")
+            raise HTTPException(
+                status_code=400,
+                detail="Нельзя деактивировать собственную учётную запись",
+            )
         target.is_active = payload.is_active
 
     if payload.must_change_password is not None:
@@ -120,12 +123,15 @@ async def delete_user(
     session: Annotated[AsyncSession, Depends(get_async_session)],
 ) -> None:
     if user_id == admin.id:
-        raise HTTPException(status_code=400, detail="Cannot delete yourself")
+        raise HTTPException(
+            status_code=400,
+            detail="Нельзя удалить собственную учётную запись",
+        )
 
     result = await session.execute(select(User).where(User.id == user_id))
     target = result.scalar_one_or_none()
     if target is None:
-        raise HTTPException(status_code=404, detail="User not found")
+        raise HTTPException(status_code=404, detail="Пользователь не найден")
 
     await session.delete(target)
     await session.commit()

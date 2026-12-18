@@ -53,7 +53,7 @@ async def _check_can_read_ws(
         )
     )
     if res.scalar_one_or_none() is None:
-        raise HTTPException(403, "Not a member of this workspace")
+        raise HTTPException(403, "Вы не состоите в этом рабочем пространстве")
 
 
 async def _check_can_edit_ws(
@@ -69,7 +69,10 @@ async def _check_can_edit_ws(
     )
     member = res.scalar_one_or_none()
     if member is None or member.role not in (WsRole.MODERATOR.value, WsRole.OWNER.value):
-        raise HTTPException(403, "Requires moderator or owner role")
+        raise HTTPException(
+            403,
+            "Требуется роль владельца или модератора рабочего пространства",
+        )
 
 
 async def _check_can_view_dict(
@@ -191,12 +194,15 @@ async def create_dictionary(
         )
     )
     if exists.scalar_one_or_none():
-        raise HTTPException(409, "Dictionary with this code already exists in workspace")
+        raise HTTPException(
+            409,
+            "Справочник с таким кодом уже существует в этом пространстве",
+        )
 
     if payload.parent_id:
         parent = await session.get(CustomDictionary, payload.parent_id)
         if parent is None or parent.workspace_id != payload.workspace_id:
-            raise HTTPException(404, "Parent not in this workspace")
+            raise HTTPException(404, "Родительская группа не найдена в этом пространстве")
 
     d = CustomDictionary(
         workspace_id=payload.workspace_id,
@@ -234,7 +240,7 @@ async def update_dictionary(
 ) -> CustomDictionary:
     d = await session.get(CustomDictionary, dict_id)
     if d is None:
-        raise HTTPException(404, "Dictionary not found")
+        raise HTTPException(404, "Справочник не найден")
     await _check_can_edit_ws(d.workspace_id, user, session)
 
     if payload.name is not None:
@@ -245,17 +251,17 @@ async def update_dictionary(
         d.is_restricted = payload.is_restricted
     if payload.parent_id is not None:
         if payload.parent_id == d.id:
-            raise HTTPException(400, "Cannot be own parent")
+            raise HTTPException(400, "Запись не может быть родителем для самой себя")
         parent = await session.get(CustomDictionary, payload.parent_id)
         if parent is None or parent.workspace_id != d.workspace_id:
-            raise HTTPException(404, "Parent not in this workspace")
+            raise HTTPException(404, "Родительская группа не найдена в этом пространстве")
         # Cycle check
         cursor_id = payload.parent_id
         for _ in range(100):
             if cursor_id is None:
                 break
             if cursor_id == d.id:
-                raise HTTPException(400, "Cycle detected")
+                raise HTTPException(400, "Обнаружен цикл в иерархии")
             cursor = await session.get(CustomDictionary, cursor_id)
             if cursor is None:
                 break
@@ -275,7 +281,7 @@ async def delete_dictionary(
 ) -> None:
     d = await session.get(CustomDictionary, dict_id)
     if d is None:
-        raise HTTPException(404, "Dictionary not found")
+        raise HTTPException(404, "Справочник не найден")
     await _check_can_edit_ws(d.workspace_id, user, session)
     await session.delete(d)
     await session.commit()
@@ -291,7 +297,7 @@ async def list_items(
 ) -> list[CustomDictionaryItem]:
     d = await session.get(CustomDictionary, dict_id)
     if d is None:
-        raise HTTPException(404, "Dictionary not found")
+        raise HTTPException(404, "Справочник не найден")
     await _check_can_view_dict(d, user, session)
 
     result = await session.execute(
@@ -311,7 +317,7 @@ async def create_item(
 ) -> CustomDictionaryItem:
     d = await session.get(CustomDictionary, dict_id)
     if d is None:
-        raise HTTPException(404, "Dictionary not found")
+        raise HTTPException(404, "Справочник не найден")
     await _check_can_edit_dict(d, user, session)
 
     # Linear dictionaries don't allow parent_id or groups
@@ -324,7 +330,7 @@ async def create_item(
     if payload.parent_id:
         parent = await session.get(CustomDictionaryItem, payload.parent_id)
         if parent is None or parent.dictionary_id != dict_id:
-            raise HTTPException(404, "Parent item not in this dictionary")
+            raise HTTPException(404, "Родительский элемент не найден в этом справочнике")
 
     item = CustomDictionaryItem(
         dictionary_id=dict_id,
@@ -350,7 +356,7 @@ async def update_item(
 ) -> CustomDictionaryItem:
     item = await session.get(CustomDictionaryItem, item_id)
     if item is None:
-        raise HTTPException(404, "Item not found")
+        raise HTTPException(404, "Элемент справочника не найден")
     d = await session.get(CustomDictionary, item.dictionary_id)
     await _check_can_edit_dict(d, user, session)
 
@@ -366,14 +372,14 @@ async def update_item(
         if d.kind == "linear":
             raise HTTPException(400, "Линейный справочник не поддерживает вложенность")
         if payload.parent_id == item.id:
-            raise HTTPException(400, "Cannot be own parent")
+            raise HTTPException(400, "Запись не может быть родителем для самой себя")
         # Cycle check
         cursor_id = payload.parent_id
         for _ in range(100):
             if cursor_id is None:
                 break
             if cursor_id == item.id:
-                raise HTTPException(400, "Cycle detected")
+                raise HTTPException(400, "Обнаружен цикл в иерархии")
             cursor = await session.get(CustomDictionaryItem, cursor_id)
             if cursor is None:
                 break
@@ -393,7 +399,7 @@ async def delete_item(
 ) -> None:
     item = await session.get(CustomDictionaryItem, item_id)
     if item is None:
-        raise HTTPException(404, "Item not found")
+        raise HTTPException(404, "Элемент справочника не найден")
     d = await session.get(CustomDictionary, item.dictionary_id)
     await _check_can_edit_dict(d, user, session)
     await session.delete(item)
@@ -410,7 +416,7 @@ async def list_permissions(
 ) -> list[dict]:
     d = await session.get(CustomDictionary, dict_id)
     if d is None:
-        raise HTTPException(404, "Dictionary not found")
+        raise HTTPException(404, "Справочник не найден")
     await _check_can_edit_ws(d.workspace_id, user, session)
 
     res = await session.execute(
@@ -443,12 +449,12 @@ async def upsert_permission(
 ) -> dict:
     d = await session.get(CustomDictionary, dict_id)
     if d is None:
-        raise HTTPException(404, "Dictionary not found")
+        raise HTTPException(404, "Справочник не найден")
     await _check_can_edit_ws(d.workspace_id, user, session)
 
     target = await session.get(User, payload.user_id)
     if target is None:
-        raise HTTPException(404, "User not found")
+        raise HTTPException(404, "Пользователь не найден")
 
     res = await session.execute(
         select(CustomDictionaryPermission).where(
@@ -491,7 +497,7 @@ async def remove_permission(
 ) -> None:
     d = await session.get(CustomDictionary, dict_id)
     if d is None:
-        raise HTTPException(404, "Dictionary not found")
+        raise HTTPException(404, "Справочник не найден")
     await _check_can_edit_ws(d.workspace_id, user, session)
 
     res = await session.execute(

@@ -23,7 +23,7 @@ from fastapi import APIRouter, Depends, Form, HTTPException, UploadFile, status
 from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.auth.users import require_admin, require_workspace_membership
+from app.auth.users import require_permission, require_workspace_membership
 from app.db import get_async_session
 from app.models.knowledge import EMBEDDING_DIM, KnowledgeChunk, KnowledgeDocument
 from app.models.user import User
@@ -45,16 +45,12 @@ router = APIRouter(prefix="/api/admin/knowledge", tags=["knowledge"])
 
 @router.get("/documents", response_model=list[KnowledgeDocumentSummary])
 async def list_documents(
-    admin: Annotated[User, Depends(require_admin)],
+    user: Annotated[User, Depends(require_permission("knowledge.view"))],
     session: Annotated[AsyncSession, Depends(get_async_session)],
     workspace_id: UUID | None = None,
 ) -> list[KnowledgeDocument]:
     # PER-106 #4: scope to the requested workspace + verify membership.
-    # ``require_admin`` already gates this endpoint, and admins are
-    # members of every workspace by definition (``is_workspace_member``
-    # short-circuits to True), so the call is effectively a no-op for
-    # them. The check matters once non-admin roles get knowledge access.
-    await require_workspace_membership(session, admin, workspace_id)
+    await require_workspace_membership(session, user, workspace_id)
     q = select(KnowledgeDocument)
     if workspace_id is not None:
         q = q.where(KnowledgeDocument.workspace_id == workspace_id)
@@ -73,19 +69,19 @@ async def list_documents(
 )
 async def create_document(
     payload: KnowledgeDocumentCreate,
-    admin: Annotated[User, Depends(require_admin)],
+    user: Annotated[User, Depends(require_permission("knowledge.create"))],
     session: Annotated[AsyncSession, Depends(get_async_session)],
 ) -> KnowledgeDocument:
     # PER-106 #4: refuse uploads to a workspace the caller doesn't
     # belong to (admins pass the membership check trivially).
-    await require_workspace_membership(session, admin, payload.workspace_id)
+    await require_workspace_membership(session, user, payload.workspace_id)
 
     # 1. Chunk the text
     chunks = split_into_chunks(payload.content)
     if not chunks:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Document content is empty after tokenization",
+            detail="Содержимое документа пусто после разбиения на фрагменты",
         )
 
     # 2. Embed the chunks (retries on failure, raises on total failure)
@@ -102,8 +98,8 @@ async def create_document(
         raise HTTPException(
             status_code=status.HTTP_502_BAD_GATEWAY,
             detail=(
-                f"Embedding service returned {len(embedding_result.vectors)} "
-                f"vectors for {len(chunks)} chunks"
+                f"Сервис эмбеддингов вернул {len(embedding_result.vectors)} "
+                f"векторов вместо ожидаемых {len(chunks)}"
             ),
         )
 
@@ -116,7 +112,7 @@ async def create_document(
         embedding_model=embedding_result.model_name,
         embedding_dim=embedding_result.dim,
         chunk_count=len(chunks),
-        uploaded_by_user_id=admin.id,
+        uploaded_by_user_id=user.id,
         workspace_id=payload.workspace_id,
     )
     session.add(document)
@@ -140,6 +136,24 @@ async def create_document(
 # -------------------------------------------------------------- file upload ----
 
 
+_KNOWN_SOURCE_EXTS: frozenset[str] = frozenset({
+    "pdf", "docx", "doc", "xlsx", "xls", "pptx", "ppt",
+    "odt", "ods", "odp", "md", "csv", "json", "yaml", "yml",
+    "xml", "html", "htm", "rtf", "rst",
+})
+
+
+def _derive_source_type(filename: str) -> str:
+    ext = filename.rsplit(".", 1)[-1].strip().lower() if "." in filename else ""
+    if ext in ("txt", "text"):
+        return "text"
+    if ext == "markdown":
+        return "md"
+    if ext in _KNOWN_SOURCE_EXTS:
+        return ext
+    return "document"
+
+
 @router.post(
     "/documents/upload",
     response_model=KnowledgeDocumentSummary,
@@ -147,7 +161,7 @@ async def create_document(
 )
 async def upload_document_file(
     file: UploadFile,
-    admin: Annotated[User, Depends(require_admin)],
+    user: Annotated[User, Depends(require_permission("knowledge.create"))],
     session: Annotated[AsyncSession, Depends(get_async_session)],
     workspace_id: Annotated[UUID, Form()],
 ) -> KnowledgeDocument:
@@ -164,7 +178,7 @@ async def upload_document_file(
 
     # PER-106 #4: same membership check as the JSON variant. Admins
     # pass trivially via the superuser short-circuit.
-    await require_workspace_membership(session, admin, workspace_id)
+    await require_workspace_membership(session, user, workspace_id)
 
     content_bytes = await file.read()
     if len(content_bytes) > 50_000_000:  # 50 MB
@@ -200,15 +214,21 @@ async def upload_document_file(
             detail=str(exc),
         )
 
+    if len(embedding_result.vectors) != len(chunks):
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail="Сервис эмбеддингов вернул некорректное количество векторов",
+        )
+
     document = KnowledgeDocument(
         title=title,
         source_filename=file.filename,
-        source_type="file",
+        source_type=_derive_source_type(file.filename),
         content=text,
         embedding_model=embedding_result.model_name,
         embedding_dim=embedding_result.dim,
         chunk_count=len(chunks),
-        uploaded_by_user_id=admin.id,
+        uploaded_by_user_id=user.id,
         workspace_id=workspace_id,
     )
     session.add(document)
@@ -237,7 +257,7 @@ async def upload_document_file(
 )
 async def get_document(
     document_id: UUID,
-    admin: Annotated[User, Depends(require_admin)],
+    user: Annotated[User, Depends(require_permission("knowledge.view"))],
     session: Annotated[AsyncSession, Depends(get_async_session)],
 ) -> KnowledgeDocument:
     result = await session.execute(
@@ -245,11 +265,11 @@ async def get_document(
     )
     document = result.scalar_one_or_none()
     if document is None:
-        raise HTTPException(status_code=404, detail="Document not found")
+        raise HTTPException(status_code=404, detail="Документ не найден")
     # PER-106 #4: enforce workspace membership for non-admin callers.
     # Legacy documents without ``workspace_id`` stay readable for admins
     # so they can backfill them.
-    await require_workspace_membership(session, admin, document.workspace_id)
+    await require_workspace_membership(session, user, document.workspace_id)
     return document
 
 
@@ -259,7 +279,7 @@ async def get_document(
 @router.delete("/documents/{document_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def delete_document(
     document_id: UUID,
-    admin: Annotated[User, Depends(require_admin)],
+    user: Annotated[User, Depends(require_permission("knowledge.delete"))],
     session: Annotated[AsyncSession, Depends(get_async_session)],
 ) -> None:
     # PER-106 #4: load first so we can verify workspace membership,
@@ -271,8 +291,8 @@ async def delete_document(
         )
     ).scalar_one_or_none()
     if doc is None:
-        raise HTTPException(status_code=404, detail="Document not found")
-    await require_workspace_membership(session, admin, doc.workspace_id)
+        raise HTTPException(status_code=404, detail="Документ не найден")
+    await require_workspace_membership(session, user, doc.workspace_id)
     await session.delete(doc)
     await session.commit()
 
@@ -283,7 +303,7 @@ async def delete_document(
 )
 async def reembed_document(
     document_id: UUID,
-    admin: Annotated[User, Depends(require_admin)],
+    user: Annotated[User, Depends(require_permission("knowledge.reembed"))],
     session: Annotated[AsyncSession, Depends(get_async_session)],
 ) -> KnowledgeDocument:
     """Re-embed all chunks of a document with the current embedding model.
@@ -298,14 +318,14 @@ async def reembed_document(
         )
     ).scalar_one_or_none()
     if document is None:
-        raise HTTPException(status_code=404, detail="Document not found")
+        raise HTTPException(status_code=404, detail="Документ не найден")
     # PER-106 #4: same workspace membership check as the read/delete
     # endpoints — re-embedding rewrites every chunk, mutating the doc.
-    await require_workspace_membership(session, admin, document.workspace_id)
+    await require_workspace_membership(session, user, document.workspace_id)
 
     chunks = split_into_chunks(document.content)
     if not chunks:
-        raise HTTPException(400, "Document is empty after re-chunking")
+        raise HTTPException(400, "Документ пуст после повторного разбиения на фрагменты")
 
     embedder = EmbeddingClient()
     try:
@@ -426,10 +446,9 @@ async def _generate_answer(
                     answer = raw if raw else None
 
             return answer, citations
-    except Exception as exc:
-        import traceback
-        traceback.print_exc()
-        return f"Не удалось сгенерировать ответ: {exc}", []
+    except Exception:
+        _logger.exception("Failed to generate RAG answer via LLM")
+        return None, []
 
 
 # ---------------------------------------------------------------- query ----
@@ -438,7 +457,7 @@ async def _generate_answer(
 @router.post("/query", response_model=KnowledgeQueryResponse)
 async def query_knowledge_base(
     payload: KnowledgeQuery,
-    admin: Annotated[User, Depends(require_admin)],
+    user: Annotated[User, Depends(require_permission("knowledge.view"))],
     session: Annotated[AsyncSession, Depends(get_async_session)],
 ) -> KnowledgeQueryResponse:
     """Top-K similar chunks across all documents.
@@ -454,7 +473,7 @@ async def query_knowledge_base(
     """
     # PER-106 #4: validate membership when a workspace filter is given
     # (admins pass the check trivially via the superuser short-circuit).
-    await require_workspace_membership(session, admin, payload.workspace_id)
+    await require_workspace_membership(session, user, payload.workspace_id)
     embedder = EmbeddingClient()
     try:
         result = await embedder.embed([payload.query])

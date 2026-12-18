@@ -17,7 +17,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, status
 from huggingface_hub import HfApi
 from huggingface_hub.utils import HfHubHTTPError, RepositoryNotFoundError
 
-from app.auth.users import require_admin
+from app.auth.users import require_permission
 from app.models.user import User
 from app.schemas.hf_models import (
     HfActiveDownload,
@@ -35,7 +35,7 @@ router = APIRouter(prefix="/api/admin/models/hf", tags=["admin-hf"])
 
 @router.get("/search", response_model=list[HfRepoSummary])
 async def search_hf(
-    _admin: Annotated[User, Depends(require_admin)],
+    _user: Annotated[User, Depends(require_permission("models.view"))],
     q: str = Query(..., min_length=1, max_length=200),
     limit: int = Query(default=20, ge=1, le=100),
 ) -> list[HfRepoSummary]:
@@ -54,7 +54,7 @@ async def search_hf(
         logger.warning("HF search failed: %s", exc)
         raise HTTPException(
             status_code=status.HTTP_502_BAD_GATEWAY,
-            detail="HuggingFace search failed",
+            detail="Не удалось выполнить поиск на HuggingFace",
         ) from exc
 
     out: list[HfRepoSummary] = []
@@ -76,7 +76,7 @@ async def search_hf(
 async def list_repo_files_endpoint(
     owner: str,
     name: str,
-    _admin: Annotated[User, Depends(require_admin)],
+    _user: Annotated[User, Depends(require_permission("models.view"))],
 ) -> list[HfFile]:
     """Return all ``.gguf`` files in a repo with sizes.
 
@@ -91,13 +91,13 @@ async def list_repo_files_endpoint(
     except RepositoryNotFoundError as exc:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
-            detail=f"HF repo not found: {repo_id}",
+            detail=f"Репозиторий HuggingFace не найден: {repo_id}",
         ) from exc
     except HfHubHTTPError as exc:
         logger.warning("HF repo_info failed for %s: %s", repo_id, exc)
         raise HTTPException(
             status_code=status.HTTP_502_BAD_GATEWAY,
-            detail="HuggingFace API error",
+            detail="Ошибка обращения к API HuggingFace",
         ) from exc
 
     files: list[HfFile] = []
@@ -122,7 +122,7 @@ async def list_repo_files_endpoint(
 )
 async def start_download(
     payload: HfDownloadRequest,
-    admin: Annotated[User, Depends(require_admin)],
+    user: Annotated[User, Depends(require_permission("models.create"))],
 ) -> HfDownloadStarted:
     """Kick off a background download task and return its ID.
 
@@ -144,18 +144,17 @@ async def start_download(
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail=(
-                "mmproj-* files are vision projectors, not standalone "
-                "models. Pick a regular .gguf as the main file and "
-                "supply mmproj_filename separately."
+                "Файлы mmproj-* являются проекторами зрения, а не самостоятельными "
+                "моделями. Выберите основной файл .gguf и укажите mmproj отдельно."
             ),
         )
-    download_id = spawn_download(payload, admin)
+    download_id = spawn_download(payload, user)
     return HfDownloadStarted(download_id=str(download_id))
 
 
 @router.get("/downloads/active", response_model=list[HfActiveDownload])
 async def list_active_downloads(
-    _admin: Annotated[User, Depends(require_admin)],
+    _user: Annotated[User, Depends(require_permission("models.view"))],
 ) -> list[HfActiveDownload]:
     """PER-141: list every download the backend is currently tracking
     plus recently completed ones (within the 10-minute grace window).

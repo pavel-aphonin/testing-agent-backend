@@ -91,12 +91,33 @@ def require_permission(*perms: str):
     """
 
     async def _guard(user: Annotated[User, Depends(current_active_user)]) -> User:
+        if user.is_superuser:
+            return user
         user_perms = set(user.permissions)
         missing = set(perms) - user_perms
         if missing:
+            perms_list = ", ".join(sorted(missing))
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
-                detail=f"Missing permissions: {sorted(missing)}",
+                detail=f"Недостаточно прав доступа ({perms_list})",
+            )
+        return user
+
+    return _guard
+
+
+def require_any_permission(*perms: str):
+    """Dependency factory: require AT LEAST ONE of the listed permissions."""
+
+    async def _guard(user: Annotated[User, Depends(current_active_user)]) -> User:
+        if user.is_superuser:
+            return user
+        user_perms = set(user.permissions)
+        if not (set(perms) & user_perms):
+            perms_list = " | ".join(perms)
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail=f"Недостаточно прав доступа ({perms_list})",
             )
         return user
 
@@ -173,7 +194,7 @@ async def require_workspace_membership(
     if not ok:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="You are not a member of this workspace",
+            detail="Вы не состоите в этом рабочем пространстве",
         )
 
 

@@ -72,6 +72,9 @@ class DefectPriorityRef(Base):
     description: Mapped[str] = mapped_column(Text, nullable=False, default="")
     sort_order: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    is_system: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default="false"
+    )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
     )
@@ -94,6 +97,9 @@ class DefectSeverityRef(Base):
     description: Mapped[str] = mapped_column(Text, nullable=False, default="")
     sort_order: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    is_system: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default="false"
+    )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
     )
@@ -141,6 +147,9 @@ class DefectModel(Base):
 
     kind: Mapped[str] = mapped_column(
         String(20), default=DefectKind.FUNCTIONAL.value, nullable=False, index=True
+    )
+    status: Mapped[str] = mapped_column(
+        String(50), default="open", server_default="open", nullable=False, index=True
     )
 
     # Short one-line title. The LLM writes this. Example:

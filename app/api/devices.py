@@ -20,7 +20,11 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.auth.users import current_active_user, require_admin
+from app.auth.users import (
+    current_active_user,
+    require_any_permission,
+    require_permission,
+)
 from app.config import settings
 from app.db import get_async_session
 from app.models.device_config import DeviceConfig
@@ -59,7 +63,10 @@ async def list_active_devices(
 
 @admin_router.get("", response_model=list[DeviceConfigRead])
 async def list_all_devices(
-    _admin: Annotated[User, Depends(require_admin)],
+    _user: Annotated[
+        User,
+        Depends(require_any_permission("devices.view", "dictionaries.view")),
+    ],
     session: Annotated[AsyncSession, Depends(get_async_session)],
 ) -> list[DeviceConfig]:
     result = await session.execute(
@@ -75,7 +82,7 @@ async def list_all_devices(
 )
 async def create_device_config(
     payload: DeviceConfigCreate,
-    admin: Annotated[User, Depends(require_admin)],
+    user: Annotated[User, Depends(require_permission("devices.create"))],
     session: Annotated[AsyncSession, Depends(get_async_session)],
 ) -> DeviceConfig:
     device = DeviceConfig(
@@ -85,7 +92,7 @@ async def create_device_config(
         os_version=payload.os_version,
         os_identifier=payload.os_identifier,
         is_active=True,
-        created_by_user_id=admin.id,
+        created_by_user_id=user.id,
     )
     session.add(device)
     await session.commit()
@@ -97,7 +104,7 @@ async def create_device_config(
 async def update_device_config(
     device_id: UUID,
     payload: DeviceConfigUpdate,
-    _admin: Annotated[User, Depends(require_admin)],
+    _user: Annotated[User, Depends(require_permission("devices.edit"))],
     session: Annotated[AsyncSession, Depends(get_async_session)],
 ) -> DeviceConfig:
     result = await session.execute(
@@ -105,7 +112,7 @@ async def update_device_config(
     )
     device = result.scalar_one_or_none()
     if device is None:
-        raise HTTPException(404, "Device config not found")
+        raise HTTPException(404, "Конфигурация устройства не найдена")
     if payload.is_active is not None:
         device.is_active = payload.is_active
     await session.commit()
@@ -116,7 +123,7 @@ async def update_device_config(
 @admin_router.delete("/{device_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def delete_device_config(
     device_id: UUID,
-    _admin: Annotated[User, Depends(require_admin)],
+    _user: Annotated[User, Depends(require_permission("devices.delete"))],
     session: Annotated[AsyncSession, Depends(get_async_session)],
 ) -> None:
     result = await session.execute(
@@ -124,7 +131,7 @@ async def delete_device_config(
     )
     device = result.scalar_one_or_none()
     if device is None:
-        raise HTTPException(404, "Device config not found")
+        raise HTTPException(404, "Конфигурация устройства не найдена")
     await session.delete(device)
     await session.commit()
 
@@ -133,7 +140,10 @@ async def delete_device_config(
 
 @admin_router.get("/available", response_model=SimulatorConfigReport)
 async def get_available_configs(
-    _admin: Annotated[User, Depends(require_admin)],
+    _user: Annotated[
+        User,
+        Depends(require_any_permission("devices.view", "dictionaries.view")),
+    ],
 ) -> SimulatorConfigReport:
     """Return all runtimes + device types the worker reported as available."""
     redis = get_redis()
@@ -141,7 +151,9 @@ async def get_available_configs(
     if raw is None:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail="No worker has reported simulator capabilities yet. "
-            "Make sure the host worker is running (make start).",
+            detail=(
+                "Ни один воркер ещё не передал список доступных симуляторов. "
+                "Убедитесь, что хост-воркер запущен."
+            ),
         )
     return SimulatorConfigReport.model_validate_json(raw)

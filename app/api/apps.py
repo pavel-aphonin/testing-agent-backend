@@ -250,7 +250,7 @@ async def get_package(
 ) -> dict:
     pkg = await session.get(AppPackage, pkg_id)
     if pkg is None:
-        raise HTTPException(404, "Package not found")
+        raise HTTPException(404, "Приложение не найдено")
     return await _enrich_package(pkg, session)
 
 
@@ -413,7 +413,7 @@ async def submit_for_review(
 ) -> dict:
     pkg = await session.get(AppPackage, pkg_id)
     if pkg is None:
-        raise HTTPException(404, "Package not found")
+        raise HTTPException(404, "Приложение не найдено")
     if pkg.created_by_user_id != user.id and not _has_perm(user, "users.view"):
         raise HTTPException(403, "Только владелец приложения может отправить его на модерацию")
     if pkg.approval_status not in (AppApprovalStatus.DRAFT.value, AppApprovalStatus.REJECTED.value):
@@ -435,7 +435,7 @@ async def approve_or_reject(
 ) -> dict:
     pkg = await session.get(AppPackage, pkg_id)
     if pkg is None:
-        raise HTTPException(404, "Package not found")
+        raise HTTPException(404, "Приложение не найдено")
     if decision.approved:
         pkg.approval_status = AppApprovalStatus.APPROVED.value
         pkg.approved_by_user_id = admin.id
@@ -456,7 +456,7 @@ async def delete_package(
 ) -> None:
     pkg = await session.get(AppPackage, pkg_id)
     if pkg is None:
-        raise HTTPException(404, "Package not found")
+        raise HTTPException(404, "Приложение не найдено")
     is_admin = _has_perm(user, "users.view")
     if pkg.created_by_user_id != user.id and not is_admin:
         raise HTTPException(403, "Нет прав на удаление")
@@ -479,7 +479,7 @@ async def serve_bundle_file(
     read its frontend."""
     pkg = await session.get(AppPackage, pkg_id)
     if pkg is None or pkg.approval_status != AppApprovalStatus.APPROVED.value:
-        raise HTTPException(404, "Bundle not available")
+        raise HTTPException(404, "Пакет приложения недоступен")
     q = await session.execute(
         select(AppPackageVersion).where(
             AppPackageVersion.app_package_id == pkg_id,
@@ -488,14 +488,14 @@ async def serve_bundle_file(
     )
     ver = q.scalar_one_or_none()
     if ver is None:
-        raise HTTPException(404, "Version not found")
+        raise HTTPException(404, "Версия приложения не найдена")
     root = Path(settings.app_uploads_dir) / ver.bundle_path
     full = (root / file_path).resolve()
     # Reject path traversal
     if not str(full).startswith(str(root.resolve())):
-        raise HTTPException(403, "Path escapes bundle")
+        raise HTTPException(403, "Недопустимый путь внутри пакета приложения")
     if not full.exists() or not full.is_file():
-        raise HTTPException(404, "File not found")
+        raise HTTPException(404, "Файл не найден")
     return FileResponse(full)
 
 
@@ -537,7 +537,7 @@ async def upsert_review(
 ) -> dict:
     pkg = await session.get(AppPackage, pkg_id)
     if pkg is None:
-        raise HTTPException(404, "Package not found")
+        raise HTTPException(404, "Приложение не найдено")
 
     res = await session.execute(
         select(AppReview).where(
@@ -604,7 +604,7 @@ async def _require_ws_member(
     m = r.scalar_one_or_none()
     if m is None:
         if not _has_perm(user, "users.view"):
-            raise HTTPException(403, "Not a member of this workspace")
+            raise HTTPException(403, "Вы не состоите в этом рабочем пространстве")
         # Admin bypass: construct a phantom membership for return compat
         return WorkspaceMember(workspace_id=ws_id, user_id=user.id, role="moderator")
     if moderator_only and m.role not in (WsRole.OWNER.value, WsRole.MODERATOR.value):
@@ -743,7 +743,7 @@ async def install_app(
     if payload.version_id:
         ver = await session.get(AppPackageVersion, payload.version_id)
         if ver is None or ver.app_package_id != pkg.id:
-            raise HTTPException(404, "Version not found")
+            raise HTTPException(404, "Версия приложения не найдена")
     else:
         vq = await session.execute(
             select(AppPackageVersion)
@@ -836,7 +836,7 @@ async def update_installation(
 
     inst = await session.get(AppInstallation, inst_id)
     if inst is None or inst.workspace_id != ws_id:
-        raise HTTPException(404, "Installation not found")
+        raise HTTPException(404, "Установка приложения не найдена")
 
     pkg_before = await session.get(AppPackage, inst.app_package_id)
     pkg_name = pkg_before.name if pkg_before else None
@@ -844,7 +844,7 @@ async def update_installation(
     if payload.version_id is not None and payload.version_id != inst.version_id:
         ver = await session.get(AppPackageVersion, payload.version_id)
         if ver is None or ver.app_package_id != inst.app_package_id:
-            raise HTTPException(404, "Version not found")
+            raise HTTPException(404, "Версия приложения не найдена")
         prev_ver = await session.get(AppPackageVersion, inst.version_id)
         _audit(
             session,
@@ -943,12 +943,12 @@ async def get_installation_token(
 
     inst = await session.get(AppInstallation, inst_id)
     if inst is None or inst.workspace_id != ws_id:
-        raise HTTPException(404, "Installation not found")
+        raise HTTPException(404, "Установка приложения не найдена")
     if not inst.is_enabled:
         raise HTTPException(400, "Приложение отключено")
     ver = await session.get(AppPackageVersion, inst.version_id)
     if ver is None:
-        raise HTTPException(500, "Version row missing")
+        raise HTTPException(500, "Версия установленного приложения отсутствует в БД")
 
     required = set((ver.manifest or {}).get("permissions_required") or [])
     user_perms = set(user.permissions or [])
@@ -981,7 +981,7 @@ async def jira_ping(
 
     inst = await session.get(AppInstallation, installation_id)
     if inst is None or str(inst.id) != claims["inst"]:
-        raise HTTPException(403, "Installation mismatch")
+        raise HTTPException(403, "Несоответствие идентификатора установки приложения")
     s = inst.settings or {}
     url = (s.get("jira_url") or "").rstrip("/")
     email = s.get("api_email")
@@ -1023,7 +1023,7 @@ async def jira_create_manual(
 
     inst = await session.get(AppInstallation, payload.installation_id)
     if inst is None or str(inst.id) != claims["inst"]:
-        raise HTTPException(403, "Installation mismatch")
+        raise HTTPException(403, "Несоответствие идентификатора установки приложения")
     s = inst.settings or {}
     url = (s.get("jira_url") or "").rstrip("/")
     project = s.get("project_key")
@@ -1077,7 +1077,7 @@ async def _alfagen_inst(
 ) -> AppInstallation:
     inst = await session.get(AppInstallation, installation_id)
     if inst is None or str(inst.id) != claims["inst"]:
-        raise HTTPException(403, "Installation mismatch")
+        raise HTTPException(403, "Несоответствие идентификатора установки приложения")
     if not inst.is_enabled:
         raise HTTPException(400, "Приложение отключено")
     s = inst.settings or {}
@@ -1265,7 +1265,7 @@ async def app_context(
     inst_id = UUID(claims["inst"])
     inst = await session.get(AppInstallation, inst_id)
     if inst is None:
-        raise HTTPException(404, "Installation not found")
+        raise HTTPException(404, "Установка приложения не найдена")
     return {
         "user_id": claims["sub"],
         "workspace_id": claims["wsid"],
@@ -1285,7 +1285,7 @@ async def uninstall_app(
     await _require_ws_member(ws_id, user, session, moderator_only=True)
     inst = await session.get(AppInstallation, inst_id)
     if inst is None or inst.workspace_id != ws_id:
-        raise HTTPException(404, "Installation not found")
+        raise HTTPException(404, "Установка приложения не найдена")
     pkg = await session.get(AppPackage, inst.app_package_id)
     ver = await session.get(AppPackageVersion, inst.version_id)
     _audit(

@@ -81,11 +81,24 @@ async def diff_runs(
         )).scalars().all()
     }
 
+    def _serialize_ref(ref_obj):
+        if ref_obj is None:
+            return None
+        if isinstance(ref_obj, dict):
+            return ref_obj
+        return {
+            "code": getattr(ref_obj, "code", ""),
+            "name": getattr(ref_obj, "name", ""),
+            "color": getattr(ref_obj, "color", "#8c8c8c"),
+            "sort_order": getattr(ref_obj, "sort_order", 0),
+        }
+
     cur_defects = {
         (d.screen_id_hash or "", d.kind or "", d.title or ""): {
             "id": str(d.id),
             "screen_name": d.screen_name,
-            "priority": d.priority,
+            "priority": _serialize_ref(d.priority),
+            "severity": _serialize_ref(d.severity),
             "kind": d.kind,
             "title": d.title,
         }
@@ -96,7 +109,8 @@ async def diff_runs(
     base_defects = {
         (d.screen_id_hash or "", d.kind or "", d.title or ""): {
             "id": str(d.id),
-            "priority": d.priority,
+            "priority": _serialize_ref(d.priority),
+            "severity": _serialize_ref(d.severity),
             "kind": d.kind,
             "title": d.title,
         }

@@ -19,22 +19,30 @@ import logging
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi import status as http_status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.internal_runs import require_worker_token
 from app.auth.users import current_active_user
 from app.db import get_async_session
+from app.i18n_content import localize_ref_item, pick_request_lang
 from app.models.defect import (
     DefectKind,
     DefectModel,
     DefectPriorityRef,
     DefectSeverityRef,
 )
+from app.models.reference import RefDefectStatus
 from app.models.run import Run
 from app.models.user import User
-from app.schemas.defect import DefectCreate, DefectRead
+from app.schemas.defect import (
+    DefectCreate,
+    DefectRead,
+    DefectRefRead,
+    DefectTriageUpdate,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -87,9 +95,55 @@ async def _resolve_ref(
     return fallback
 
 
+async def _load_status_map(session: AsyncSession) -> dict[str, RefDefectStatus]:
+    rows = (await session.execute(select(RefDefectStatus))).scalars().all()
+    return {row.code: row for row in rows}
+
+
+def _serialize_defect(
+    defect: DefectModel,
+    status_map: dict[str, RefDefectStatus],
+    lang: str,
+) -> DefectRead:
+    st_code = (defect.status or "open").strip().lower() or "open"
+    st_row = status_map.get(st_code) or status_map.get("open")
+    st_ref = (
+        DefectRefRead.model_validate(
+            localize_ref_item("defect-statuses", st_row, lang)
+        )
+        if st_row is not None
+        else None
+    )
+    prio_ref = DefectRefRead.model_validate(
+        localize_ref_item("defect-priorities", defect.priority, lang)
+    )
+    sev_ref = DefectRefRead.model_validate(
+        localize_ref_item("defect-severities", defect.severity, lang)
+    )
+    return DefectRead(
+        id=defect.id,
+        run_id=defect.run_id,
+        step_idx=defect.step_idx,
+        screen_id_hash=defect.screen_id_hash,
+        screen_name=defect.screen_name,
+        priority=prio_ref,
+        severity=sev_ref,
+        kind=defect.kind,
+        status=st_code,
+        status_ref=st_ref,
+        title=defect.title,
+        description=defect.description,
+        screenshot_path=defect.screenshot_path,
+        external_ticket_id=defect.external_ticket_id,
+        llm_analysis_json=defect.llm_analysis_json,
+        created_at=defect.created_at,
+    )
+
+
 @public_router.get("/{run_id}/defects", response_model=list[DefectRead])
 async def list_run_defects(
     run_id: UUID,
+    request: Request,
     user: Annotated[User, Depends(current_active_user)],
     session: Annotated[AsyncSession, Depends(get_async_session)],
     priority: Annotated[
@@ -114,21 +168,31 @@ async def list_run_defects(
         str | None,
         Query(description="Filter by defect kind (functional, ui, ...)"),
     ] = None,
-) -> list[DefectModel]:
+    status: Annotated[
+        str | None,
+        Query(
+            description=(
+                "Filter by triage status code (e.g. `open`, `confirmed`, `resolved`); "
+                "omit for all."
+            ),
+        ),
+    ] = None,
+) -> list[DefectRead]:
     """List defects for a run, optionally filtered by priority code,
-    severity code, and kind.
+    severity code, kind, and triage status.
 
     Results are sorted by ``priority.sort_order`` ascending (most urgent
     first), then by step order — matches how a QA triages.
     """
+    lang = pick_request_lang(request)
     run = (
         await session.execute(select(Run).where(Run.id == run_id))
     ).scalar_one_or_none()
     if run is None:
-        raise HTTPException(status_code=404, detail="Run not found")
+        raise HTTPException(status_code=404, detail="Запуск не найден")
     from app.api.runs import _can_access_run
     if not await _can_access_run(user, run, session):
-        raise HTTPException(status_code=403, detail="Not your run")
+        raise HTTPException(status_code=403, detail="Нет доступа к этому запуску")
 
     stmt = select(DefectModel).where(DefectModel.run_id == run_id)
     if priority:
@@ -141,30 +205,102 @@ async def list_run_defects(
         )
     if kind:
         stmt = stmt.where(DefectModel.kind == kind)
+    if status:
+        stmt = stmt.where(DefectModel.status == status.strip().lower())
 
     # Highest urgency first, then chronological. Sort comes from the
     # referenced priority row so admins can re-order the scale without
     # touching defect rows.
-    stmt = stmt.join(
-        DefectPriorityRef, DefectModel.priority_id == DefectPriorityRef.id
-    ).order_by(
+    if not priority:
+        stmt = stmt.join(
+            DefectPriorityRef, DefectModel.priority_id == DefectPriorityRef.id
+        )
+    stmt = stmt.order_by(
         DefectPriorityRef.sort_order.asc(),
         DefectModel.step_idx.asc(),
     )
 
-    return list((await session.execute(stmt)).scalars().unique().all())
+    defects = list((await session.execute(stmt)).scalars().unique().all())
+    status_map = await _load_status_map(session)
+    return [_serialize_defect(d, status_map, lang) for d in defects]
+
+
+@public_router.patch("/{run_id}/defects/{defect_id}", response_model=DefectRead)
+async def update_run_defect(
+    run_id: UUID,
+    defect_id: UUID,
+    payload: DefectTriageUpdate,
+    request: Request,
+    user: Annotated[User, Depends(current_active_user)],
+    session: Annotated[AsyncSession, Depends(get_async_session)],
+) -> DefectRead:
+    """Update triage status and/or external ticket link for a defect."""
+    lang = pick_request_lang(request)
+    run = (
+        await session.execute(select(Run).where(Run.id == run_id))
+    ).scalar_one_or_none()
+    if run is None:
+        raise HTTPException(status_code=404, detail="Запуск не найден")
+    from app.api.runs import _can_access_run
+    if not await _can_access_run(user, run, session):
+        raise HTTPException(status_code=403, detail="Нет доступа к этому запуску")
+    if not user.is_superuser and not (
+        {"defects.edit", "runs.edit"} & set(user.permissions or [])
+    ):
+        raise HTTPException(status_code=403, detail="Недостаточно прав")
+
+    defect = (
+        await session.execute(
+            select(DefectModel).where(
+                DefectModel.id == defect_id,
+                DefectModel.run_id == run_id,
+            )
+        )
+    ).scalar_one_or_none()
+    if defect is None:
+        raise HTTPException(status_code=404, detail="Дефект не найден")
+
+    status_map = await _load_status_map(session)
+    if "status" in payload.model_fields_set and payload.status is not None:
+        new_status = payload.status.strip().lower()
+        valid_codes = set(status_map.keys()) | {
+            "open",
+            "confirmed",
+            "in_progress",
+            "resolved",
+            "false_positive",
+            "wont_fix",
+        }
+        if new_status not in valid_codes:
+            raise HTTPException(
+                status_code=422,
+                detail=f"Неизвестный статус дефекта: {payload.status}",
+            )
+        defect.status = new_status
+
+    if "external_ticket_id" in payload.model_fields_set:
+        cleaned = (
+            payload.external_ticket_id.strip()
+            if payload.external_ticket_id is not None
+            else None
+        )
+        defect.external_ticket_id = cleaned or None
+
+    await session.commit()
+    await session.refresh(defect)
+    return _serialize_defect(defect, status_map, lang)
 
 
 @internal_router.post(
     "",
     response_model=DefectRead,
-    status_code=status.HTTP_201_CREATED,
+    status_code=http_status.HTTP_201_CREATED,
     dependencies=[Depends(require_worker_token)],
 )
 async def create_defect(
     payload: DefectCreate,
     session: Annotated[AsyncSession, Depends(get_async_session)],
-) -> DefectModel:
+) -> DefectRead:
     """Worker posts a defect it detected during exploration.
 
     The worker's defect detector (LLM analysis of an observed failure)
@@ -181,22 +317,32 @@ async def create_defect(
     if run_exists is None:
         raise HTTPException(status_code=404, detail="Run not found")
 
-    # Clamp `kind` to known values — same defensive treatment we used
-    # for the old DefectPriority enum. Unknown kinds become
-    # `functional` so the defect still lands and gets reviewed.
-    kind = payload.kind
-    try:
-        DefectKind(kind)
-    except ValueError:
-        kind = DefectKind.FUNCTIONAL.value
+    # Resolve `kind` against RefDefectKind dictionary (allowing custom admin kinds)
+    from app.models.reference import RefDefectKind
+
+    kind = (payload.kind or "functional").strip().lower()
+    known_kind = (
+        await session.execute(select(RefDefectKind.code).where(RefDefectKind.code == kind))
+    ).scalar_one_or_none()
+    if not known_kind:
+        try:
+            DefectKind(kind)
+        except ValueError:
+            kind = DefectKind.FUNCTIONAL.value
+
+    _LEGACY_PRIO_MAP = {"p0": "urgent", "p1": "high", "p2": "medium", "p3": "low"}
+    raw_p = (payload.priority or payload.priority_code or _DEFAULT_PRIORITY_CODE).strip().lower()
+    prio_code = _LEGACY_PRIO_MAP.get(raw_p, raw_p)
+    raw_s = (payload.severity or payload.severity_code or _DEFAULT_SEVERITY_CODE).strip().lower()
+    sev_code = {"p0": "blocker", "p1": "critical", "p2": "major", "p3": "minor"}.get(raw_s, raw_s)
 
     priority = await _resolve_ref(
         session, DefectPriorityRef,
-        payload.priority_code, _DEFAULT_PRIORITY_CODE,
+        prio_code, _DEFAULT_PRIORITY_CODE,
     )
     severity = await _resolve_ref(
         session, DefectSeverityRef,
-        payload.severity_code, _DEFAULT_SEVERITY_CODE,
+        sev_code, _DEFAULT_SEVERITY_CODE,
     )
 
     defect = DefectModel(
@@ -241,4 +387,5 @@ async def create_defect(
         # Never fail the defect write because a webhook misbehaves.
         logger.exception("emit_event defect.created failed")
 
-    return defect
+    status_map = await _load_status_map(session)
+    return _serialize_defect(defect, status_map, "ru")

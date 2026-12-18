@@ -37,7 +37,7 @@ class AgentSettingsRead(BaseModel):
 class AgentSettingsUpdate(BaseModel):
     """All fields optional — only the ones provided are written."""
 
-    default_mode: str | None = Field(default=None, pattern="^(mc|ai|hybrid)$")
+    default_mode: str | None = Field(default=None, min_length=1, max_length=50)
     default_llm_model_id: uuid.UUID | None = None
     default_max_steps: int | None = Field(default=None, ge=1, le=10_000)
     c_puct: float | None = Field(default=None, ge=0.0, le=10.0)

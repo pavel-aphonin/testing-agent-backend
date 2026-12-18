@@ -30,13 +30,14 @@ from datetime import datetime
 from typing import Annotated, Any
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.users import current_active_user
 from app.db import get_async_session
+from app.i18n_content import localize_dashboard_title, pick_request_lang
 from app.models.dashboard import (
     Dashboard,
     DashboardPermission,
@@ -219,12 +220,13 @@ async def _get_dashboard_or_404(
 
 
 async def _serialize_summary(
-    session: AsyncSession, d: Dashboard, user: User
+    session: AsyncSession, d: Dashboard, user: User, lang: str = "ru",
 ) -> DashboardSummary:
+    name = localize_dashboard_title(d.name, lang) or d.name
     return DashboardSummary(
         id=d.id,
         workspace_id=d.workspace_id,
-        name=d.name,
+        name=name,
         description=d.description,
         icon=d.icon,
         is_system=d.is_system,
@@ -234,21 +236,40 @@ async def _serialize_summary(
     )
 
 
+def _serialize_widget(wi: DashboardWidget, lang: str = "ru") -> WidgetRead:
+    wr = WidgetRead.model_validate(wi)
+    if lang == "en":
+        wr.title = localize_dashboard_title(wr.title, "en") or wr.title
+    return wr
+
+
 # ── Endpoints: dashboards ────────────────────────────────────────────────────
+
+
+@router.get("/dashboards/datasources")
+async def list_datasources_alias(
+    request: Request,
+    _user: Annotated[User, Depends(current_active_user)],
+) -> dict:
+    """Alias under ``/api/dashboards/datasources`` (placed before ``/dashboards/{dash_id}``)."""
+    lang = pick_request_lang(request)
+    return {
+        "groups": ds.list_datasource_groups(lang=lang),
+        "items": ds.list_datasource_metadata(lang=lang),
+    }
 
 
 @router.get("/workspaces/{ws_id}/dashboards", response_model=list[DashboardSummary])
 async def list_dashboards(
     ws_id: UUID,
+    request: Request,
     user: Annotated[User, Depends(current_active_user)],
     session: Annotated[AsyncSession, Depends(get_async_session)],
 ) -> list[DashboardSummary]:
     """Every dashboard the user can see in this workspace — the system
     one plus user ones the user owns or was granted access to."""
+    lang = pick_request_lang(request)
     await _require_ws_member(session, ws_id, user)
-    # Pull all and filter in Python — the ws's dashboard count is small
-    # (usually single digits) so saving a few CPU cycles on the DB isn't
-    # worth the SQL complexity.
     r = await session.execute(
         select(Dashboard)
         .where(Dashboard.workspace_id == ws_id)
@@ -257,7 +278,7 @@ async def list_dashboards(
     out: list[DashboardSummary] = []
     for d in r.scalars().all():
         if await _can_view_dashboard(session, d, user):
-            out.append(await _serialize_summary(session, d, user))
+            out.append(await _serialize_summary(session, d, user, lang=lang))
     return out
 
 
@@ -294,9 +315,11 @@ async def create_dashboard(
 @router.get("/dashboards/{dash_id}", response_model=DashboardFull)
 async def get_dashboard(
     dash_id: UUID,
+    request: Request,
     user: Annotated[User, Depends(current_active_user)],
     session: Annotated[AsyncSession, Depends(get_async_session)],
 ) -> DashboardFull:
+    lang = pick_request_lang(request)
     d = await _get_dashboard_or_404(session, dash_id)
     if not await _can_view_dashboard(session, d, user):
         raise HTTPException(403, "Нет доступа к этому дашборду")
@@ -305,8 +328,8 @@ async def get_dashboard(
         .where(DashboardWidget.dashboard_id == dash_id)
         .order_by(DashboardWidget.grid_y, DashboardWidget.grid_x)
     )
-    widgets = [WidgetRead.model_validate(wi) for wi in w.scalars().all()]
-    summary = await _serialize_summary(session, d, user)
+    widgets = [_serialize_widget(wi, lang=lang) for wi in w.scalars().all()]
+    summary = await _serialize_summary(session, d, user, lang=lang)
     return DashboardFull(**summary.model_dump(), widgets=widgets)
 
 
@@ -454,33 +477,29 @@ async def save_layout(
 
 @router.get("/widgets/datasources")
 async def list_datasources(
+    request: Request,
     _user: Annotated[User, Depends(current_active_user)],
 ) -> dict:
     """Returns the datasource registry plus group labels so the
     frontend dropdown can render an ``<optgroup>``-style list."""
+    lang = pick_request_lang(request)
     return {
-        "groups": ds.list_datasource_groups(),
-        "items": ds.list_datasource_metadata(),
+        "groups": ds.list_datasource_groups(lang=lang),
+        "items": ds.list_datasource_metadata(lang=lang),
     }
 
 
 @router.get("/widgets/{widget_id}/data")
 async def get_widget_data(
     widget_id: UUID,
+    request: Request,
     user: Annotated[User, Depends(current_active_user)],
     session: Annotated[AsyncSession, Depends(get_async_session)],
 ) -> dict[str, Any]:
     """Resolve the widget's configured data source against its dashboard's
     workspace. Returns an empty payload (not a 404) when the widget has
-    no source — UI renders the "нечего отрисовать" state.
-
-    Redis-cached (PER-17): the same widget on N open dashboards / tabs
-    only hits the DB once per cache window. TTL is derived from the
-    widget's auto-refresh interval (half of it, capped at 30 s) so a
-    "live" widget doesn't show stale data, but a normal page-load
-    sweep with 10+ widgets pointing at heavy aggregates doesn't
-    multiply N times.
-    """
+    no source — UI renders the "нечего отрисовать" state."""
+    lang = pick_request_lang(request)
     w = await session.get(DashboardWidget, widget_id)
     if w is None:
         raise HTTPException(404, "Виджет не найден")
@@ -490,9 +509,6 @@ async def get_widget_data(
     if not w.datasource_code:
         return {"categories": [], "series": [{"name": "—", "data": []}]}
 
-    # Cache key: workspace + datasource + params hash. Includes widget
-    # id only as a *fallback* — same source/params on different widgets
-    # share the cached payload, which is the whole point.
     import hashlib as _hl
     import json as _json
     from app.redis_bus import get_redis as _get_redis
@@ -500,10 +516,11 @@ async def get_widget_data(
     if isinstance(refresh_seconds, (int, float)) and refresh_seconds >= 10:
         ttl = int(min(30, max(5, refresh_seconds // 2)))
     else:
-        ttl = 30  # default — most widgets are loaded by the page sweep
+        ttl = 30
     params_blob = _json.dumps(w.datasource_params or {}, sort_keys=True)
     cache_key = (
         "widget-data:"
+        f"{lang}:"
         f"{d.workspace_id}:"
         f"{w.datasource_code}:"
         f"{_hl.sha256(params_blob.encode()).hexdigest()[:16]}"
@@ -512,7 +529,7 @@ async def get_widget_data(
     try:
         cached = await redis.get(cache_key)
     except Exception:
-        cached = None  # don't fail the request just because Redis is down
+        cached = None
     if cached:
         try:
             return _json.loads(cached)
@@ -520,12 +537,12 @@ async def get_widget_data(
             pass
 
     payload = await ds.resolve(
-        w.datasource_code, d.workspace_id, w.datasource_params, session
+        w.datasource_code, d.workspace_id, w.datasource_params, session, lang=lang
     )
     try:
         await redis.set(cache_key, _json.dumps(payload), ex=ttl)
     except Exception:
-        pass  # cache write failures are non-fatal
+        pass
     return payload
 
 

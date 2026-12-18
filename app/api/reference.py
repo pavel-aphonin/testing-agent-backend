@@ -9,13 +9,14 @@ from __future__ import annotations
 from typing import Annotated, Any
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Request, status
 from pydantic import BaseModel, ConfigDict
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.users import current_active_user, require_permission
 from app.db import get_async_session
+from app.i18n_content import localize_ref_item, pick_request_lang
 from app.models.defect import (
     DefectPriorityRef,
     DefectSeverityRef,
@@ -23,14 +24,21 @@ from app.models.defect import (
 from app.models.reference import (
     RefActionType,
     RefAppCategory,
+    RefAppStatus,
+    RefDefectKind,
+    RefDefectStatus,
     RefDeviceType,
+    RefExplorationMode,
+    RefLlmProvider,
     RefOsVersion,
     RefPlatform,
+    RefRunStatus,
     RefTestDataType,
     WorkspaceActionSetting,
 )
 from app.models.user import User
 from app.models.user_table_pref import UserTablePref
+from app.models.workspace import WorkspaceMember, WsRole
 
 router = APIRouter(prefix="/api/reference", tags=["reference"])
 prefs_router = APIRouter(prefix="/api/me/table-prefs", tags=["table-prefs"])
@@ -48,14 +56,17 @@ class _RefBase(BaseModel):
 
 class PlatformRead(_RefBase):
     sort_order: int = 0
+    is_system: bool = False
 
 
 class OsVersionRead(_RefBase):
     platform_code: str
+    is_system: bool = False
 
 
 class DeviceTypeRead(_RefBase):
     platform_code: str
+    is_system: bool = False
 
 
 class ActionTypeRead(_RefBase):
@@ -133,6 +144,7 @@ class _DefectRefRead(_RefBase):
     color: str = "#8c8c8c"
     description: str = ""
     sort_order: int = 0
+    is_system: bool = False
 
 
 class _DefectRefCreate(_CreateBase):
@@ -170,47 +182,55 @@ class ReorderPayload(BaseModel):
 
 @router.get("/platforms", response_model=list[PlatformRead])
 async def list_platforms(
+    request: Request,
     _u: Annotated[User, Depends(current_active_user)],
     session: Annotated[AsyncSession, Depends(get_async_session)],
 ):
+    lang = pick_request_lang(request)
     r = await session.execute(select(RefPlatform).order_by(RefPlatform.sort_order, RefPlatform.name))
-    return list(r.scalars().all())
+    return [localize_ref_item("platforms", row, lang) for row in r.scalars().all()]
 
 
 @router.get("/os-versions", response_model=list[OsVersionRead])
 async def list_os_versions(
+    request: Request,
     _u: Annotated[User, Depends(current_active_user)],
     session: Annotated[AsyncSession, Depends(get_async_session)],
     platform: str | None = None,
 ):
+    lang = pick_request_lang(request)
     q = select(RefOsVersion)
     if platform:
         q = q.where(RefOsVersion.platform_code == platform)
     q = q.order_by(RefOsVersion.name)
     r = await session.execute(q)
-    return list(r.scalars().all())
+    return [localize_ref_item("os-versions", row, lang) for row in r.scalars().all()]
 
 
 @router.get("/device-types", response_model=list[DeviceTypeRead])
 async def list_device_types(
+    request: Request,
     _u: Annotated[User, Depends(current_active_user)],
     session: Annotated[AsyncSession, Depends(get_async_session)],
     platform: str | None = None,
 ):
+    lang = pick_request_lang(request)
     q = select(RefDeviceType)
     if platform:
         q = q.where(RefDeviceType.platform_code == platform)
     q = q.order_by(RefDeviceType.name)
     r = await session.execute(q)
-    return list(r.scalars().all())
+    return [localize_ref_item("device-types", row, lang) for row in r.scalars().all()]
 
 
 @router.get("/action-types", response_model=list[ActionTypeRead])
 async def list_action_types(
+    request: Request,
     _u: Annotated[User, Depends(current_active_user)],
     session: Annotated[AsyncSession, Depends(get_async_session)],
     platform: str | None = None,
 ):
+    lang = pick_request_lang(request)
     q = select(RefActionType)
     if platform:
         q = q.where(
@@ -219,30 +239,34 @@ async def list_action_types(
         )
     q = q.order_by(RefActionType.name)
     r = await session.execute(q)
-    return list(r.scalars().all())
+    return [localize_ref_item("action-types", row, lang) for row in r.scalars().all()]
 
 
 @router.get("/test-data-types", response_model=list[TestDataTypeRead])
 async def list_test_data_types(
+    request: Request,
     _u: Annotated[User, Depends(current_active_user)],
     session: Annotated[AsyncSession, Depends(get_async_session)],
 ):
+    lang = pick_request_lang(request)
     r = await session.execute(select(RefTestDataType).order_by(RefTestDataType.name))
-    return list(r.scalars().all())
+    return [localize_ref_item("test-data-types", row, lang) for row in r.scalars().all()]
 
 
 @router.get("/app-categories", response_model=list[AppCategoryRead])
 async def list_app_categories(
+    request: Request,
     _u: Annotated[User, Depends(current_active_user)],
     session: Annotated[AsyncSession, Depends(get_async_session)],
     active_only: bool = False,
 ):
+    lang = pick_request_lang(request)
     q = select(RefAppCategory)
     if active_only:
         q = q.where(RefAppCategory.is_active.is_(True))
     q = q.order_by(RefAppCategory.sort_order, RefAppCategory.name)
     r = await session.execute(q)
-    return list(r.scalars().all())
+    return [localize_ref_item("app-categories", row, lang) for row in r.scalars().all()]
 
 
 @router.get(
@@ -250,17 +274,20 @@ async def list_app_categories(
     response_model=list[DefectPriorityReadAdmin],
 )
 async def list_defect_priorities(
+    request: Request,
     _u: Annotated[User, Depends(current_active_user)],
     session: Annotated[AsyncSession, Depends(get_async_session)],
     active_only: bool = False,
-) -> list[DefectPriorityRef]:
+):
     """List defect-priority reference rows in admin order (lowest
     ``sort_order`` first, i.e. most urgent on top)."""
+    lang = pick_request_lang(request)
     q = select(DefectPriorityRef)
     if active_only:
         q = q.where(DefectPriorityRef.is_active.is_(True))
     q = q.order_by(DefectPriorityRef.sort_order, DefectPriorityRef.name)
-    return list((await session.execute(q)).scalars().all())
+    rows = (await session.execute(q)).scalars().all()
+    return [localize_ref_item("defect-priorities", row, lang) for row in rows]
 
 
 @router.get(
@@ -268,16 +295,44 @@ async def list_defect_priorities(
     response_model=list[DefectSeverityReadAdmin],
 )
 async def list_defect_severities(
+    request: Request,
     _u: Annotated[User, Depends(current_active_user)],
     session: Annotated[AsyncSession, Depends(get_async_session)],
     active_only: bool = False,
-) -> list[DefectSeverityRef]:
+):
     """List defect-severity reference rows in admin order."""
+    lang = pick_request_lang(request)
     q = select(DefectSeverityRef)
     if active_only:
         q = q.where(DefectSeverityRef.is_active.is_(True))
     q = q.order_by(DefectSeverityRef.sort_order, DefectSeverityRef.name)
-    return list((await session.execute(q)).scalars().all())
+    rows = (await session.execute(q)).scalars().all()
+    return [localize_ref_item("defect-severities", row, lang) for row in rows]
+
+
+def _make_styled_list_route(model, prefix: str) -> None:
+    @router.get(f"/{prefix}", response_model=list[_DefectRefRead])
+    async def _list_styled(
+        request: Request,
+        _u: Annotated[User, Depends(current_active_user)],
+        session: Annotated[AsyncSession, Depends(get_async_session)],
+        active_only: bool = False,
+    ):
+        lang = pick_request_lang(request)
+        q = select(model)
+        if active_only:
+            q = q.where(model.is_active.is_(True))
+        q = q.order_by(model.sort_order, model.name)
+        rows = (await session.execute(q)).scalars().all()
+        return [localize_ref_item(prefix, row, lang) for row in rows]
+
+
+_make_styled_list_route(RefDefectKind, "defect-kinds")
+_make_styled_list_route(RefDefectStatus, "defect-statuses")
+_make_styled_list_route(RefExplorationMode, "exploration-modes")
+_make_styled_list_route(RefRunStatus, "run-statuses")
+_make_styled_list_route(RefAppStatus, "app-statuses")
+_make_styled_list_route(RefLlmProvider, "llm-providers")
 
 
 # ── Generic mutation handler factory ─────────────────────────────────────────
@@ -301,7 +356,7 @@ def _make_admin_routes(model, prefix: str, create_schema, read_schema):
     ):
         exists = await session.execute(select(model).where(model.code == payload.code))
         if exists.scalar_one_or_none():
-            raise HTTPException(409, "Code already exists")
+            raise HTTPException(409, "Запись с таким кодом уже существует")
         obj = model(**payload.model_dump())
         session.add(obj)
         await session.commit()
@@ -320,10 +375,25 @@ def _make_admin_routes(model, prefix: str, create_schema, read_schema):
     ):
         obj = await session.get(model, item_id)
         if obj is None:
-            raise HTTPException(404, "Not found")
+            raise HTTPException(404, "Запись не найдена")
+        is_sys = bool(getattr(obj, "is_system", False))
         for k, v in payload.items():
-            if hasattr(obj, k) and k != "id":
-                setattr(obj, k, v)
+            if k == "id" or not hasattr(obj, k):
+                continue
+            if k == "is_system":
+                if is_sys and not bool(v):
+                    raise HTTPException(400, "Признак системной записи нельзя изменить")
+                continue
+            if k == "code":
+                if is_sys and v != obj.code:
+                    raise HTTPException(400, "Код системной записи нельзя изменить")
+                if v != obj.code:
+                    clash = await session.execute(
+                        select(model).where(model.code == v, model.id != item_id)
+                    )
+                    if clash.scalar_one_or_none() is not None:
+                        raise HTTPException(409, "Запись с таким кодом уже существует")
+            setattr(obj, k, v)
         await session.commit()
         await session.refresh(obj)
         return obj
@@ -336,7 +406,7 @@ def _make_admin_routes(model, prefix: str, create_schema, read_schema):
     ):
         obj = await session.get(model, item_id)
         if obj is None:
-            raise HTTPException(404, "Not found")
+            raise HTTPException(404, "Запись не найдена")
 
         # App categories have special delete semantics: we allow removing
         # even the system-seeded rows if nothing uses them. The referenced
@@ -387,6 +457,12 @@ _make_admin_routes(
     DefectSeverityRef, "defect-severities",
     DefectSeverityCreate, DefectSeverityReadAdmin,
 )
+_make_admin_routes(RefDefectKind, "defect-kinds", _DefectRefCreate, _DefectRefRead)
+_make_admin_routes(RefDefectStatus, "defect-statuses", _DefectRefCreate, _DefectRefRead)
+_make_admin_routes(RefExplorationMode, "exploration-modes", _DefectRefCreate, _DefectRefRead)
+_make_admin_routes(RefRunStatus, "run-statuses", _DefectRefCreate, _DefectRefRead)
+_make_admin_routes(RefAppStatus, "app-statuses", _DefectRefCreate, _DefectRefRead)
+_make_admin_routes(RefLlmProvider, "llm-providers", _DefectRefCreate, _DefectRefRead)
 
 
 def _make_reorder_route(model, prefix: str) -> None:
@@ -410,7 +486,7 @@ def _make_reorder_route(model, prefix: str) -> None:
         missing = [pid for pid in payload.ids if pid not in by_id]
         if missing:
             raise HTTPException(
-                404, f"Unknown ids in reorder payload: {missing}",
+                404, "В списке сортировки указаны несуществующие записи",
             )
         for i, pid in enumerate(payload.ids):
             by_id[pid].sort_order = i
@@ -419,16 +495,51 @@ def _make_reorder_route(model, prefix: str) -> None:
 
 _make_reorder_route(DefectPriorityRef, "defect-priorities")
 _make_reorder_route(DefectSeverityRef, "defect-severities")
+_make_reorder_route(RefDefectKind, "defect-kinds")
+_make_reorder_route(RefDefectStatus, "defect-statuses")
+_make_reorder_route(RefExplorationMode, "exploration-modes")
+_make_reorder_route(RefRunStatus, "run-statuses")
+_make_reorder_route(RefAppStatus, "app-statuses")
+_make_reorder_route(RefLlmProvider, "llm-providers")
 
 
 # ── Workspace action settings ────────────────────────────────────────────────
 
+async def _check_ws_action_settings_access(
+    ws_id: UUID,
+    user: User,
+    session: AsyncSession,
+    *,
+    require_moderator: bool = False,
+) -> None:
+    if user.is_superuser or "dictionaries.edit" in (user.permissions or []):
+        return
+    res = await session.execute(
+        select(WorkspaceMember).where(
+            WorkspaceMember.workspace_id == ws_id,
+            WorkspaceMember.user_id == user.id,
+        )
+    )
+    member = res.scalar_one_or_none()
+    if member is None:
+        raise HTTPException(403, "Вы не состоите в этом рабочем пространстве")
+    if require_moderator and member.role not in (
+        WsRole.OWNER.value,
+        WsRole.MODERATOR.value,
+    ):
+        raise HTTPException(
+            403,
+            "Требуется роль владельца или модератора рабочего пространства",
+        )
+
+
 @router.get("/workspaces/{ws_id}/action-settings")
 async def list_ws_action_settings(
     ws_id: UUID,
-    _u: Annotated[User, Depends(current_active_user)],
+    user: Annotated[User, Depends(current_active_user)],
     session: Annotated[AsyncSession, Depends(get_async_session)],
 ) -> list[dict]:
+    await _check_ws_action_settings_access(ws_id, user, session, require_moderator=False)
     r = await session.execute(
         select(WorkspaceActionSetting).where(WorkspaceActionSetting.workspace_id == ws_id)
     )
@@ -448,10 +559,17 @@ async def list_ws_action_settings(
 async def upsert_ws_action_setting(
     ws_id: UUID,
     payload: dict,
-    _u: Annotated[User, Depends(current_active_user)],
+    user: Annotated[User, Depends(current_active_user)],
     session: Annotated[AsyncSession, Depends(get_async_session)],
 ) -> dict:
-    type_id = UUID(payload["action_type_id"])
+    await _check_ws_action_settings_access(ws_id, user, session, require_moderator=True)
+    raw_type_id = payload.get("action_type_id")
+    if not raw_type_id:
+        raise HTTPException(422, "Не указан идентификатор типа действия")
+    try:
+        type_id = UUID(str(raw_type_id))
+    except ValueError as exc:
+        raise HTTPException(422, "Некорректный идентификатор типа действия") from exc
     enabled = bool(payload.get("is_enabled", True))
     r = await session.execute(
         select(WorkspaceActionSetting).where(

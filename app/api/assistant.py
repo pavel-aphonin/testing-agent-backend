@@ -28,14 +28,15 @@ from typing import Annotated, Literal
 from uuid import UUID
 
 import httpx
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Request, status
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.auth.users import current_active_user
+from app.auth.users import require_permission
 from app.config import settings
 from app.db import get_async_session
+from app.i18n_content import localize_ref_label, pick_request_lang
 from app.models.defect import DefectModel, DefectPriorityRef
 from app.models.run import Run
 from app.models.scenario import Scenario
@@ -72,6 +73,31 @@ SYSTEM_PROMPT = """Ты — встроенный AI-помощник QA-инже
 
 НЕ используй теги <think>. Отвечай готовым ответом."""
 
+SYSTEM_PROMPT_EN = """You are the built-in AI QA Assistant inside the Markov \
+mobile application testing platform. Your primary job is to help QA engineers \
+analyze autonomous exploration results and make fast, accurate defect triage decisions.
+
+What you should do:
+- Analyze exploration results: which screens were covered, which defects were \
+detected, and what remains unexplored
+- Help prioritize defects: distinguish critical blockers from minor issues and \
+potential false positives
+- Recommend concrete next actions: which scenarios to author, which test data \
+entries to add, and which issues to escalate to Jira / TestOps first
+- Draft concise, reproducible bug report titles and descriptions
+- Summarize long lists concisely (e.g., "Top 10 issues in this run")
+
+Communication style:
+- Reply in clear, concise, professional English without filler
+- When current run or scenario data is provided in the context, rely ONLY on \
+those facts — never fabricate metrics or defects
+- Propose concrete, actionable steps rather than generic advice
+- If more context is needed, ask the user to clarify or open the relevant run/scenario
+- If the question is not about current QA work, but about general platform usage \
+("how do I use Markov?"), reply briefly: "Check the Help section in the left sidebar."
+
+Do NOT output <think> tags. Respond directly with your final answer."""
+
 
 # ---------- Schemas ----------
 
@@ -99,8 +125,8 @@ class AssistantChatResponse(BaseModel):
 
 # ---------- Context loaders ----------
 
-async def _load_run_context(run_id: UUID, session: AsyncSession) -> str:
-    """Render run + defects summary as plain Russian text for the prompt."""
+async def _load_run_context(run_id: UUID, session: AsyncSession, lang: str = "ru") -> str:
+    """Render run + defects summary as plain text for the prompt."""
     run = (
         await session.execute(select(Run).where(Run.id == run_id))
     ).scalar_one_or_none()
@@ -113,9 +139,6 @@ async def _load_run_context(run_id: UUID, session: AsyncSession) -> str:
             await session.execute(
                 select(DefectModel)
                 .where(DefectModel.run_id == run_id)
-                # PER-120: order by the referenced priority's sort_order
-                # (most urgent first); .priority is now a relationship,
-                # not a string.
                 .join(DefectModel.priority)
                 .order_by(
                     DefectPriorityRef.sort_order.asc(),
@@ -126,14 +149,43 @@ async def _load_run_context(run_id: UUID, session: AsyncSession) -> str:
         ).scalars().unique().all()
     )
 
-    # Counts by priority for the summary line. Key on the human-readable
-    # name so the digest reads "Срочный=2, Высокий=1" instead of UUIDs.
     counts: dict[str, int] = {}
     for d in defects:
-        label = d.priority.name if d.priority else "—"
+        label = (
+            localize_ref_label("defect-priorities", d.priority.code, d.priority.name, lang)
+            if d.priority
+            else "—"
+        )
         counts[label] = counts.get(label, 0) + 1
 
     parts: list[str] = []
+    if lang == "en":
+        parts.append(f"### Current run {run.id}")
+        parts.append(f"- Bundle: {run.bundle_id}")
+        parts.append(f"- Platform: {run.platform}, mode: {run.mode}, status: {run.status}")
+        parts.append(f"- Max steps: {run.max_steps}")
+        if run.error_message:
+            parts.append(f"- Error: {run.error_message}")
+        if defects:
+            summary = ", ".join(f"{p}={n}" for p, n in sorted(counts.items()))
+            parts.append(f"\n### Detected defects (showing {len(defects)}, breakdown: {summary})")
+            for d in defects:
+                prio_name = (
+                    localize_ref_label("defect-priorities", d.priority.code, d.priority.name, "en")
+                    if d.priority
+                    else "—"
+                )
+                head = f"[{prio_name}/{d.kind}/{d.status}]"
+                screen = f' on "{d.screen_name}"' if d.screen_name else ""
+                step = f" (step {d.step_idx})" if d.step_idx is not None else ""
+                parts.append(f"- {head} {d.title}{screen}{step}")
+                first_line = (d.description or "").split("\n", 1)[0][:200]
+                if first_line:
+                    parts.append(f"  {first_line}")
+        else:
+            parts.append("\n### No defects detected")
+        return "\n".join(parts)
+
     parts.append(f"### Текущий запуск {run.id}")
     parts.append(f"- Bundle: {run.bundle_id}")
     parts.append(f"- Платформа: {run.platform}, режим: {run.mode}, статус: {run.status}")
@@ -146,11 +198,10 @@ async def _load_run_context(run_id: UUID, session: AsyncSession) -> str:
         parts.append(f"\n### Найденные дефекты (показано {len(defects)}, всего: {summary})")
         for d in defects:
             prio_name = d.priority.name if d.priority else "—"
-            head = f"[{prio_name}/{d.kind}]"
+            head = f"[{prio_name}/{d.kind}/{d.status}]"
             screen = f" на «{d.screen_name}»" if d.screen_name else ""
             step = f" (шаг {d.step_idx})" if d.step_idx is not None else ""
             parts.append(f"- {head} {d.title}{screen}{step}")
-            # First line of description for context; full text is in the UI.
             first_line = (d.description or "").split("\n", 1)[0][:200]
             if first_line:
                 parts.append(f"  {first_line}")
@@ -160,7 +211,9 @@ async def _load_run_context(run_id: UUID, session: AsyncSession) -> str:
     return "\n".join(parts)
 
 
-async def _load_scenario_context(scenario_id: UUID, session: AsyncSession) -> str:
+async def _load_scenario_context(
+    scenario_id: UUID, session: AsyncSession, lang: str = "ru",
+) -> str:
     """Render scenario steps for the prompt."""
     sc = (
         await session.execute(select(Scenario).where(Scenario.id == scenario_id))
@@ -169,7 +222,10 @@ async def _load_scenario_context(scenario_id: UUID, session: AsyncSession) -> st
         return ""
 
     steps = (sc.steps_json or {}).get("steps", [])
-    parts = [f"### Текущий сценарий «{sc.title}» ({len(steps)} шагов)"]
+    if lang == "en":
+        parts = [f'### Current scenario "{sc.title}" ({len(steps)} steps)']
+    else:
+        parts = [f"### Текущий сценарий «{sc.title}» ({len(steps)} шагов)"]
     if sc.description:
         parts.append(sc.description)
     for i, step in enumerate(steps[:30], 1):
@@ -177,17 +233,25 @@ async def _load_scenario_context(scenario_id: UUID, session: AsyncSession) -> st
         action = step.get("action", "tap")
         elem = step.get("element_label", "")
         val = step.get("value", "")
-        line = f"{i}. [{screen}] {action} «{elem}»"
+        line = (
+            f'{i}. [{screen}] {action} "{elem}"'
+            if lang == "en"
+            else f"{i}. [{screen}] {action} «{elem}»"
+        )
         if val:
             line += f" = {val}"
         parts.append(line)
     if len(steps) > 30:
-        parts.append(f"… ещё {len(steps) - 30} шагов")
+        parts.append(
+            f"... {len(steps) - 30} more steps"
+            if lang == "en"
+            else f"… ещё {len(steps) - 30} шагов"
+        )
     return "\n".join(parts)
 
 
 async def _build_context_block(
-    ctx: AssistantContext | None, session: AsyncSession,
+    ctx: AssistantContext | None, session: AsyncSession, lang: str = "ru",
 ) -> str:
     """Combine all context loaders into one prompt section. Empty if no context."""
     if ctx is None:
@@ -195,11 +259,15 @@ async def _build_context_block(
 
     blocks: list[str] = []
     if ctx.run_id is not None:
-        blocks.append(await _load_run_context(ctx.run_id, session))
+        blocks.append(await _load_run_context(ctx.run_id, session, lang=lang))
     if ctx.scenario_id is not None:
-        blocks.append(await _load_scenario_context(ctx.scenario_id, session))
+        blocks.append(await _load_scenario_context(ctx.scenario_id, session, lang=lang))
     if ctx.route:
-        blocks.append(f"Пользователь сейчас на странице: {ctx.route}")
+        blocks.append(
+            f"User is currently viewing route: {ctx.route}"
+            if lang == "en"
+            else f"Пользователь сейчас на странице: {ctx.route}"
+        )
 
     return "\n\n".join(b for b in blocks if b)
 
@@ -218,20 +286,24 @@ def _clean(text: str) -> str:
 @router.post("/chat", response_model=AssistantChatResponse)
 async def chat(
     payload: AssistantChatRequest,
-    _user: Annotated[User, Depends(current_active_user)],
+    request: Request,
+    _user: Annotated[User, Depends(require_permission("assistant.use"))],
     session: Annotated[AsyncSession, Depends(get_async_session)],
 ) -> AssistantChatResponse:
     """Multi-turn chat with the helper. Context is hydrated server-side."""
+    lang = pick_request_lang(request)
     llm_url = (settings.rag_llm_base_url or settings.llm_base_url).rstrip("/")
 
-    context_block = await _build_context_block(payload.context, session)
-    system = SYSTEM_PROMPT
+    context_block = await _build_context_block(payload.context, session, lang=lang)
+    base_prompt = SYSTEM_PROMPT_EN if lang == "en" else SYSTEM_PROMPT
+    system = base_prompt
     if context_block:
-        system = (
-            SYSTEM_PROMPT
-            + "\n\n## Контекст того, что пользователь сейчас видит\n\n"
-            + context_block
+        ctx_heading = (
+            "\n\n## Current user view context\n\n"
+            if lang == "en"
+            else "\n\n## Контекст того, что пользователь сейчас видит\n\n"
         )
+        system = base_prompt + ctx_heading + context_block
 
     messages: list[dict] = [{"role": "system", "content": system}]
     for m in payload.messages:
@@ -255,11 +327,19 @@ async def chat(
             if not content:
                 raise HTTPException(
                     status_code=status.HTTP_502_BAD_GATEWAY,
-                    detail="Модель вернула пустой ответ",
+                    detail=(
+                        "The language model returned an empty response"
+                        if lang == "en"
+                        else "Модель вернула пустой ответ"
+                    ),
                 )
             return AssistantChatResponse(answer=content)
     except httpx.HTTPError as exc:
         raise HTTPException(
             status_code=status.HTTP_502_BAD_GATEWAY,
-            detail=f"LLM недоступен: {exc}",
+            detail=(
+                f"LLM service unavailable: {exc}"
+                if lang == "en"
+                else f"LLM недоступен: {exc}"
+            ),
         )

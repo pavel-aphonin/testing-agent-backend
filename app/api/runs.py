@@ -18,7 +18,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from fastapi.responses import FileResponse
-from sqlalchemy import select
+from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.users import current_active_user, require_permission
@@ -75,11 +75,48 @@ async def _can_access_run(
     return False
 
 
+ACTIVE_STATUS_SHORTHAND = (
+    "queued",
+    "pending",
+    "starting",
+    "booting",
+    "installing",
+    "running",
+)
+
+
+def _escape_like(term: str) -> str:
+    return term.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+
+
 @router.get("", response_model=Paginated[RunRead])
 async def list_runs(
     user: Annotated[User, Depends(current_active_user)],
     session: Annotated[AsyncSession, Depends(get_async_session)],
     workspace_id: UUID | None = None,
+    q: str | None = Query(
+        None,
+        description="Case-insensitive substring search on run title or bundle_id.",
+    ),
+    status: str | None = Query(
+        None,
+        description=(
+            "Single or comma-separated statuses, or 'active' shorthand for "
+            "queued,pending,starting,booting,installing,running."
+        ),
+    ),
+    mode: str | None = Query(
+        None,
+        description="Single or comma-separated exploration mode codes (e.g. ai, hybrid, mc).",
+    ),
+    sort_by: str = Query(
+        "created_at",
+        description="Sort field: created_at, finished_at, title, bundle_id, max_steps, status.",
+    ),
+    sort_dir: str = Query(
+        "desc",
+        description="Sort direction: asc or desc.",
+    ),
     page: int = Query(
         1,
         ge=1,
@@ -98,7 +135,7 @@ async def list_runs(
         ),
     ),
 ) -> dict:
-    """List runs (PER-184: paginated envelope).
+    """List runs (PER-184: paginated envelope with server-side search, filter & sort).
 
     PER-106 #3: visibility is "admin sees all, otherwise you see runs
     you created OR runs in any workspace you belong to". Previously the
@@ -116,13 +153,13 @@ async def list_runs(
     membership up front so we can return a clean 403 instead of an empty
     list.
     """
-    q = select(Run).order_by(Run.created_at.desc())
+    stmt = select(Run)
 
     if workspace_id is not None:
         # Verify membership unless admin
         from app.auth.users import require_workspace_membership
         await require_workspace_membership(session, user, workspace_id)
-        q = q.where(Run.workspace_id == workspace_id)
+        stmt = stmt.where(Run.workspace_id == workspace_id)
     elif not _has_perm(user, "users.view"):
         # Own runs ∪ runs in any workspace I belong to.
         from app.models.workspace import WorkspaceMember
@@ -133,13 +170,59 @@ async def list_runs(
         )
         ws_ids = [row[0] for row in ws_ids_result.all()]
         if ws_ids:
-            q = q.where(
+            stmt = stmt.where(
                 (Run.user_id == user.id) | (Run.workspace_id.in_(ws_ids))
             )
         else:
-            q = q.where(Run.user_id == user.id)
+            stmt = stmt.where(Run.user_id == user.id)
 
-    rows, total = await paginate_query(session, q, page, per_page)
+    if q is not None and q.strip():
+        needle = f"%{_escape_like(q.strip())}%"
+        stmt = stmt.where(
+            or_(
+                Run.title.ilike(needle, escape="\\"),
+                Run.bundle_id.ilike(needle, escape="\\"),
+            )
+        )
+
+    if status is not None and status.strip():
+        expanded_statuses: list[str] = []
+        for raw_st in status.split(","):
+            tok = raw_st.strip().lower()
+            if not tok or tok == "all":
+                continue
+            if tok == "active":
+                for act in ACTIVE_STATUS_SHORTHAND:
+                    if act not in expanded_statuses:
+                        expanded_statuses.append(act)
+            elif tok not in expanded_statuses:
+                expanded_statuses.append(tok)
+        if expanded_statuses:
+            stmt = stmt.where(Run.status.in_(expanded_statuses))
+
+    if mode is not None and mode.strip():
+        modes = [m.strip().lower() for m in mode.split(",") if m.strip() and m.strip().lower() != "all"]
+        if modes:
+            stmt = stmt.where(Run.mode.in_(modes))
+
+    sort_columns = {
+        "created_at": Run.created_at,
+        "finished_at": Run.finished_at,
+        "title": Run.title,
+        "bundle_id": Run.bundle_id,
+        "max_steps": Run.max_steps,
+        "status": Run.status,
+    }
+    sort_key = (sort_by or "created_at").strip().lower()
+    sort_col = sort_columns.get(sort_key, Run.created_at)
+    is_asc = (sort_dir or "desc").strip().lower() == "asc"
+    primary_order = sort_col.asc() if is_asc else sort_col.desc()
+    if sort_key in ("finished_at", "title"):
+        primary_order = primary_order.nulls_last()
+
+    stmt = stmt.order_by(primary_order, Run.created_at.desc(), Run.id.desc())
+
+    rows, total = await paginate_query(session, stmt, page, per_page)
     return make_envelope(rows, total, page, per_page)
 
 
@@ -203,7 +286,7 @@ async def create_run_v2(
     # Verify the app upload exists
     meta_path = Path(settings.app_uploads_dir) / payload.app_file_id / "meta.json"
     if not meta_path.exists():
-        raise HTTPException(400, "App upload not found. Upload the app first.")
+        raise HTTPException(400, "Сборка приложения не найдена. Сначала загрузите файл сборки.")
     meta = json.loads(meta_path.read_text())
 
     # Verify the device config exists and is active
@@ -212,9 +295,9 @@ async def create_run_v2(
     )
     device_config = result.scalar_one_or_none()
     if device_config is None:
-        raise HTTPException(400, "Device configuration not found")
+        raise HTTPException(400, "Конфигурация устройства не найдена")
     if not device_config.is_active:
-        raise HTTPException(400, "This device configuration is disabled")
+        raise HTTPException(400, "Выбранная конфигурация устройства отключена")
 
     # PER-106 #5: resolve the LLM model for this run.
     # Priority: explicit payload.llm_model_id → user's AgentSettings
@@ -238,11 +321,22 @@ async def create_run_v2(
             )
         ).scalar_one_or_none()
         if model_row is None:
-            raise HTTPException(400, "Selected LLM model not found")
+            raise HTTPException(400, "Выбранная модель LLM не найдена")
         if not model_row.is_active:
             raise HTTPException(
-                400, "Selected LLM model is disabled. Pick another."
+                400, "Выбранная модель LLM отключена. Выберите другую модель."
             )
+
+    merged_scenario_ids: list[str] = []
+    if payload.auth_scenario_id is not None:
+        merged_scenario_ids.append(str(payload.auth_scenario_id))
+    for sid in payload.scenario_ids:
+        sid_s = str(sid)
+        if sid_s not in merged_scenario_ids:
+            merged_scenario_ids.append(sid_s)
+
+    clean_baseline_udid = (payload.baseline_udid or "").strip() or None
+    clean_save_baseline = (payload.save_baseline_name or "").strip() or None
 
     run = Run(
         user_id=user.id,
@@ -253,14 +347,25 @@ async def create_run_v2(
         mode=payload.mode,
         llm_model_id=resolved_model_id,
         max_steps=payload.max_steps,
+        parallel_workers=payload.parallel_workers,
         c_puct=payload.c_puct,
         rollout_depth=payload.rollout_depth,
         status=RunStatus.PENDING.value,
         device_type=device_config.device_identifier,
         os_version=device_config.os_identifier,
         app_file_path=meta["app_relative_path"],
+        baseline_udid=clean_baseline_udid,
+        save_baseline_name=clean_save_baseline,
+        auth_scenario_id=payload.auth_scenario_id,
         # Empty list = free exploration only. Non-empty = run scenarios first.
-        scenario_ids=[str(sid) for sid in payload.scenario_ids] or None,
+        scenario_ids=merged_scenario_ids or None,
+        # Persist explicit vault selection ([] when none checked so unselected
+        # vault items are never passed to the agent).
+        test_data_ids=(
+            [str(tid) for tid in payload.test_data_ids]
+            if payload.test_data_ids is not None
+            else []
+        ),
         pbt_enabled=payload.pbt_enabled,
         workspace_id=payload.workspace_id,
     )
@@ -305,9 +410,9 @@ async def get_run(
     result = await session.execute(select(Run).where(Run.id == run_id))
     run = result.scalar_one_or_none()
     if run is None:
-        raise HTTPException(status_code=404, detail="Run not found")
+        raise HTTPException(status_code=404, detail="Запуск не найден")
     if not await _can_access_run(user, run, session):
-        raise HTTPException(status_code=403, detail="Not your run")
+        raise HTTPException(status_code=403, detail="Нет доступа к этому запуску")
     return run
 
 
@@ -325,9 +430,9 @@ async def get_run_results(
     result = await session.execute(select(Run).where(Run.id == run_id))
     run = result.scalar_one_or_none()
     if run is None:
-        raise HTTPException(status_code=404, detail="Run not found")
+        raise HTTPException(status_code=404, detail="Запуск не найден")
     if not await _can_access_run(user, run, session):
-        raise HTTPException(status_code=403, detail="Not your run")
+        raise HTTPException(status_code=403, detail="Нет доступа к этому запуску")
 
     screens_q = await session.execute(
         select(Screen)
@@ -362,9 +467,9 @@ async def get_edge_screenshot(
     result = await session.execute(select(Run).where(Run.id == run_id))
     run = result.scalar_one_or_none()
     if run is None:
-        raise HTTPException(status_code=404, detail="Run not found")
+        raise HTTPException(status_code=404, detail="Запуск не найден")
     if not await _can_access_run(user, run, session):
-        raise HTTPException(status_code=403, detail="Not your run")
+        raise HTTPException(status_code=403, detail="Нет доступа к этому запуску")
 
     from app.models.run import Edge as _Edge
     edge_result = await session.execute(
@@ -372,13 +477,13 @@ async def get_edge_screenshot(
     )
     edge = edge_result.scalar_one_or_none()
     if edge is None:
-        raise HTTPException(status_code=404, detail="Edge not found")
+        raise HTTPException(status_code=404, detail="Переход не найден")
     rel_path = edge.screenshot_after_path if side == "after" else edge.screenshot_before_path
     if not rel_path:
-        raise HTTPException(status_code=404, detail="Screenshot not captured")
+        raise HTTPException(status_code=404, detail="Скриншот не был сохранён")
     file_path = Path(settings.app_uploads_dir) / rel_path
     if not file_path.exists():
-        raise HTTPException(status_code=404, detail="Screenshot file missing")
+        raise HTTPException(status_code=404, detail="Файл скриншота отсутствует")
     return FileResponse(file_path, media_type="image/png")
 
 
@@ -402,14 +507,14 @@ async def get_run_diff(
     # workspaces probably wants to compare them.
     cur = (await session.execute(select(Run).where(Run.id == run_id))).scalar_one_or_none()
     if cur is None:
-        raise HTTPException(status_code=404, detail="Run not found")
+        raise HTTPException(status_code=404, detail="Запуск не найден")
     if not await _can_access_run(user, cur, session):
-        raise HTTPException(status_code=403, detail="Not your run")
+        raise HTTPException(status_code=403, detail="Нет доступа к этому запуску")
     base = (await session.execute(select(Run).where(Run.id == against))).scalar_one_or_none()
     if base is None:
-        raise HTTPException(status_code=404, detail="Baseline run not found")
+        raise HTTPException(status_code=404, detail="Базовый запуск для сравнения не найден")
     if not await _can_access_run(user, base, session):
-        raise HTTPException(status_code=403, detail="Not your baseline run")
+        raise HTTPException(status_code=403, detail="Нет доступа к базовому запуску")
     from app.services.run_diff import diff_runs
     return await diff_runs(session, run_id, against)
 
@@ -422,7 +527,7 @@ def _resolve_app_file(payload_app_file_id: str | None, source_run: Run) -> str |
     if payload_app_file_id:
         meta_path = Path(settings.app_uploads_dir) / payload_app_file_id / "meta.json"
         if not meta_path.exists():
-            raise HTTPException(400, "App upload not found. Upload the app first.")
+            raise HTTPException(400, "Сборка приложения не найдена. Сначала загрузите файл сборки.")
         meta = json.loads(meta_path.read_text())
         return meta["app_relative_path"]
     return source_run.app_file_path
@@ -442,9 +547,9 @@ async def _resolve_device_config(
             )
         ).scalar_one_or_none()
         if dc is None:
-            raise HTTPException(400, "Device configuration not found")
+            raise HTTPException(400, "Конфигурация устройства не найдена")
         if not dc.is_active:
-            raise HTTPException(400, "This device configuration is disabled")
+            raise HTTPException(400, "Выбранная конфигурация устройства отключена")
         return dc
     # Reuse source run's identifiers — there's no FK from Run to
     # DeviceConfig, so we look it up by the (device_identifier,
@@ -483,27 +588,26 @@ async def replay_path(
     """
     src = (await session.execute(select(Run).where(Run.id == run_id))).scalar_one_or_none()
     if src is None:
-        raise HTTPException(404, "Source run not found")
+        raise HTTPException(404, "Исходный запуск не найден")
     if not await _can_access_run(user, src, session):
-        raise HTTPException(403, "Not your run")
+        raise HTTPException(403, "Нет доступа к этому запуску")
 
     from app.services.path_finder import edges_by_ids, serialize_action
     edges = await edges_by_ids(session, run_id, payload.edge_ids)
     if edges is None:
         raise HTTPException(
             400,
-            "edge_ids must belong to this run AND form a connected chain",
+            "Указанные переходы должны принадлежать этому запуску и образовывать связную цепочку",
         )
 
     app_path = _resolve_app_file(payload.app_file_id, src)
     if app_path is None:
-        raise HTTPException(400, "Source run has no app file and none was supplied")
+        raise HTTPException(400, "У исходного запуска отсутствует сборка приложения — укажите новую сборку")
     dc = await _resolve_device_config(session, payload.device_config_id, src)
     if dc is None:
         raise HTTPException(
             400,
-            "Cannot resolve device config — supply device_config_id or "
-            "ensure the source run still has a matching DeviceConfig.",
+            "Не удалось определить конфигурацию устройства — выберите устройство явно.",
         )
     # Worker resolves bundle_id from the meta.json of the upload, but
     # for legacy compat we keep the source run's bundle_id around.
@@ -516,7 +620,7 @@ async def replay_path(
 
     new_run = Run(
         user_id=user.id,
-        title=f"Replay run {str(src.id)[:8]}",
+        title=f"Повтор запуска {str(src.id)[:8]}",
         bundle_id=bundle_id,
         device_id="__PENDING__",
         platform=src.platform,
@@ -529,6 +633,7 @@ async def replay_path(
         os_version=dc.os_identifier,
         app_file_path=app_path,
         workspace_id=src.workspace_id,
+        test_data_ids=src.test_data_ids,
         replay_of=src.id,
         replay_actions_json=[serialize_action(e) for e in edges],
     )
@@ -559,27 +664,26 @@ async def start_from_screen(
     """
     src = (await session.execute(select(Run).where(Run.id == run_id))).scalar_one_or_none()
     if src is None:
-        raise HTTPException(404, "Source run not found")
+        raise HTTPException(404, "Исходный запуск не найден")
     if not await _can_access_run(user, src, session):
-        raise HTTPException(403, "Not your run")
+        raise HTTPException(403, "Нет доступа к этому запуску")
 
     from app.services.path_finder import find_path_to, serialize_action
     path = await find_path_to(session, run_id, payload.target_screen_hash)
     if path is None:
         raise HTTPException(
             400,
-            "Target screen is not reachable from the start state in this run's graph.",
+            "Целевой экран недостижим из начального состояния в графе этого запуска.",
         )
 
     app_path = _resolve_app_file(payload.app_file_id, src)
     if app_path is None:
-        raise HTTPException(400, "Source run has no app file and none was supplied")
+        raise HTTPException(400, "У исходного запуска отсутствует сборка приложения — укажите новую сборку")
     dc = await _resolve_device_config(session, payload.device_config_id, src)
     if dc is None:
         raise HTTPException(
             400,
-            "Cannot resolve device config — supply device_config_id or "
-            "ensure the source run still has a matching DeviceConfig.",
+            "Не удалось определить конфигурацию устройства — выберите устройство явно.",
         )
     bundle_id = src.bundle_id
     if payload.app_file_id:
@@ -590,7 +694,7 @@ async def start_from_screen(
 
     new_run = Run(
         user_id=user.id,
-        title=f"From screen {payload.target_screen_hash[:8]}",
+        title=f"С экрана {payload.target_screen_hash[:8]}",
         bundle_id=bundle_id,
         device_id="__PENDING__",
         platform=src.platform,
@@ -603,6 +707,7 @@ async def start_from_screen(
         os_version=dc.os_identifier,
         app_file_path=app_path,
         workspace_id=src.workspace_id,
+        test_data_ids=src.test_data_ids,
         replay_of=src.id,
         replay_actions_json=[serialize_action(e) for e in path],
         started_from_screen_hash=payload.target_screen_hash,
@@ -631,9 +736,9 @@ async def get_screen_elements(
     result = await session.execute(select(Run).where(Run.id == run_id))
     run = result.scalar_one_or_none()
     if run is None:
-        raise HTTPException(status_code=404, detail="Run not found")
+        raise HTTPException(status_code=404, detail="Запуск не найден")
     if not await _can_access_run(user, run, session):
-        raise HTTPException(status_code=403, detail="Not your run")
+        raise HTTPException(status_code=403, detail="Нет доступа к этому запуску")
 
     screen_result = await session.execute(
         select(Screen).where(
@@ -642,7 +747,7 @@ async def get_screen_elements(
     )
     screen = screen_result.scalar_one_or_none()
     if screen is None:
-        raise HTTPException(status_code=404, detail="Screen not found")
+        raise HTTPException(status_code=404, detail="Экран не найден")
     # ``elements_json`` is JSON column — already a list at the ORM level;
     # wrap defensively in case worker stored it as the legacy single-dict
     # shape on older runs.
@@ -655,11 +760,20 @@ async def get_screen_elements(
         elements = raw["elements"]
     else:
         elements = []
+    normalized_elements = [
+        {
+            **el,
+            "type": el.get("type") or el.get("element_type") or el.get("kind") or "Other",
+        }
+        if isinstance(el, dict)
+        else el
+        for el in elements
+    ]
     return {
         "screen_hash": screen.screen_id_hash,
         "name": screen.name,
         "screenshot_path": screen.screenshot_path,
-        "elements": elements,
+        "elements": normalized_elements,
     }
 
 
@@ -674,20 +788,20 @@ async def get_screen_screenshot(
     result = await session.execute(select(Run).where(Run.id == run_id))
     run = result.scalar_one_or_none()
     if run is None:
-        raise HTTPException(status_code=404, detail="Run not found")
+        raise HTTPException(status_code=404, detail="Запуск не найден")
     if not await _can_access_run(user, run, session):
-        raise HTTPException(status_code=403, detail="Not your run")
+        raise HTTPException(status_code=403, detail="Нет доступа к этому запуску")
 
     screen_result = await session.execute(
         select(Screen).where(Screen.run_id == run_id, Screen.screen_id_hash == screen_hash)
     )
     screen = screen_result.scalar_one_or_none()
     if screen is None or not screen.screenshot_path:
-        raise HTTPException(status_code=404, detail="Screenshot not found")
+        raise HTTPException(status_code=404, detail="Скриншот не найден")
 
     file_path = Path(settings.app_uploads_dir) / screen.screenshot_path
     if not file_path.exists():
-        raise HTTPException(status_code=404, detail="Screenshot file missing")
+        raise HTTPException(status_code=404, detail="Файл скриншота отсутствует")
 
     return FileResponse(file_path, media_type="image/png")
 
@@ -707,11 +821,11 @@ async def cancel_run(
     result = await session.execute(select(Run).where(Run.id == run_id))
     run = result.scalar_one_or_none()
     if run is None:
-        raise HTTPException(status_code=404, detail="Run not found")
+        raise HTTPException(status_code=404, detail="Запуск не найден")
     if not await _can_access_run(user, run, session):
-        raise HTTPException(status_code=403, detail="Not your run")
+        raise HTTPException(status_code=403, detail="Нет доступа к этому запуску")
     if not _has_perm(user, "runs.cancel"):
-        raise HTTPException(status_code=403, detail="Missing runs.cancel permission")
+        raise HTTPException(status_code=403, detail="Недостаточно прав для отмены запуска (runs.cancel)")
 
     terminal = {
         RunStatus.COMPLETED.value,
@@ -749,11 +863,11 @@ async def delete_run(
     result = await session.execute(select(Run).where(Run.id == run_id))
     run = result.scalar_one_or_none()
     if run is None:
-        raise HTTPException(status_code=404, detail="Run not found")
+        raise HTTPException(status_code=404, detail="Запуск не найден")
     if not await _can_access_run(user, run, session):
-        raise HTTPException(status_code=403, detail="Not your run")
+        raise HTTPException(status_code=403, detail="Нет доступа к этому запуску")
     if not _has_perm(user, "runs.delete"):
-        raise HTTPException(status_code=403, detail="Missing runs.delete permission")
+        raise HTTPException(status_code=403, detail="Недостаточно прав для удаления запуска (runs.delete)")
 
     # If still active, flip to CANCELLED so the worker stops on its next event.
     # We don't wait for the worker to acknowledge — the DELETE still proceeds.

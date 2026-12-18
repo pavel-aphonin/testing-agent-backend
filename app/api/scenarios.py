@@ -92,7 +92,7 @@ async def _check_placeholders(
             detail={
                 "error": "unresolved_placeholders",
                 "message": (
-                    "В сценарии используются ключи test_data, которых нет "
+                    "В сценарии используются ключи тестовых данных, которых нет "
                     "в этом пространстве: " + ", ".join(missing)
                 ),
                 "missing_keys": missing,
@@ -195,7 +195,7 @@ async def get_scenario(
     )
     scenario = result.scalar_one_or_none()
     if scenario is None:
-        raise HTTPException(status_code=404, detail="Scenario not found")
+        raise HTTPException(status_code=404, detail="Сценарий не найден")
     # PER-106 #2: enforce workspace ownership on read.
     from app.auth.users import require_workspace_membership
     await require_workspace_membership(session, user, scenario.workspace_id)
@@ -220,7 +220,7 @@ async def update_scenario(
     )
     scenario = result.scalar_one_or_none()
     if scenario is None:
-        raise HTTPException(status_code=404, detail="Scenario not found")
+        raise HTTPException(status_code=404, detail="Сценарий не найден")
 
     # PER-106 #2: enforce workspace ownership on update.
     from app.auth.users import require_workspace_membership
@@ -303,7 +303,7 @@ async def delete_scenario(
     )
     scenario = result.scalar_one_or_none()
     if scenario is None:
-        raise HTTPException(status_code=404, detail="Scenario not found")
+        raise HTTPException(status_code=404, detail="Сценарий не найден")
     # PER-106 #2: enforce workspace ownership on delete.
     from app.auth.users import require_workspace_membership
     await require_workspace_membership(session, user, scenario.workspace_id)

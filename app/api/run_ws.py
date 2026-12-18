@@ -51,6 +51,7 @@ async def _build_snapshot(session: AsyncSession, run: Run) -> dict:
             "title": run.title,
             "bundle_id": run.bundle_id,
             "mode": run.mode,
+            "parallel_workers": getattr(run, "parallel_workers", 1) or 1,
             "created_at": run.created_at.isoformat() if run.created_at else None,
             "started_at": run.started_at.isoformat() if run.started_at else None,
             "finished_at": run.finished_at.isoformat() if run.finished_at else None,
