@@ -620,6 +620,15 @@ def localize_help_article_dict(data: dict[str, Any], lang: str) -> dict[str, Any
 # ── Release Notes (English translations by version) ──────────────────────────
 
 RELEASE_NOTES_EN: dict[str, dict[str, str]] = {
+    "0.16.1": {
+        "title": "Western-only LLM stack alignment (Gemma 4, Ministral 3, Shieldstral, Granite 4.1, Nomic Embed v2) across macOS Agent and UI",
+        "excerpt": "Aligned the macOS ModelPackManager, model registration templates, and built-in documentation exclusively with our approved 11-model Western AI stack.",
+        "body_md": (
+            "## What's new in v0.16.1\n\n"
+            "- **100% Western model pack in `MarkovAgent.app` (`ModelPackManager`)** — the *Full AI · 13 Agents* tier now tracks and downloads our exact production Western model lineup: **Google Gemma 4 E4B/E2B**, **Mistral Ministral 3 8B/3B**, **Mistral Shieldstral 1.0 3B**, **IBM Granite 4.1 3B**, and **Nomic Embed Text v2 MoE** (alongside `OmniParser v2`, `SigLIP 2`, and `DeBERTa v3`). Existing local GGUF weights are detected automatically on first launch.\n"
+            "- **Updated model templates & help articles** — refreshed model family defaults, HuggingFace browser family detection, and help documentation (`gemma-4 / ministral / granite / llama-3`)."
+        ),
+    },
     "0.16.0": {
         "title": "Native macOS 27.3 Liquid Glass client, 1-click cloud pairing, and tiered 16 GB Core-Only / 36+ GB Full AI profiles",
         "excerpt": "Connect any Apple Silicon Mac to cloud or on-prem Markov servers in one click via markov://, stream live simulator video through NAT, and run smoothly on 16 GB Macs in Core-Only mode or 36+ GB workstations in Full AI mode.",
