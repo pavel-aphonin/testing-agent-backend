@@ -163,7 +163,7 @@ def _resolve_app_version() -> str:
                 return v
     except Exception:
         pass
-    return "0.16.2"
+    return "0.16.3"
 
 
 APP_VERSION = _resolve_app_version()

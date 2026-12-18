@@ -620,6 +620,15 @@ def localize_help_article_dict(data: dict[str, Any], lang: str) -> dict[str, Any
 # ── Release Notes (English translations by version) ──────────────────────────
 
 RELEASE_NOTES_EN: dict[str, dict[str, str]] = {
+    "0.16.3": {
+        "title": "Behind-Window Liquid Glass Translucency & 1:1 Figma-to-SwiftUI Visual Parity in MarkovAgent.app",
+        "excerpt": "Enabled live behind-window macOS 27.3 wallpaper translucency across the floating sidebar, frosted window canvas, and menu bar popover, and aligned every SwiftUI tab 1:1 with the Figma design system.",
+        "body_md": (
+            "## What's new in v0.16.3\n\n"
+            "- **Genuine behind-window Liquid Glass translucency (`NSVisualEffectView .behindWindow`)** — removed the opaque backdrop gradient so the user's macOS 27.3 desktop wallpaper softly refracts through the floating `r=14` sidebar, frosted content layer, and menu bar popover (while automatically honoring *Reduce Transparency*).\n"
+            "- **1:1 Figma-to-SwiftUI visual & structural parity** — unified the `960×656` frameless window shell (placing native traffic lights inside the floating left sidebar aligned with the top-right status capsule) and rebuilt all 4 tabs (*Connection*, *Mode & Models*, *Simulators & Emulators*, *Event Log*) plus the menu bar popover to match the Figma screens 1:1."
+        ),
+    },
     "0.16.2": {
         "title": "Apple HIG macOS 27.3 Liquid Glass Design System (Dark, Light & Reduced Transparency) across Figma and MarkovAgent.app",
         "excerpt": "Upgraded both the Figma design system and native SwiftUI MarkovAgent.app client to Apple HIG macOS 27.3 Liquid Glass and WCAG 2.2 AA / APCA standards with adaptive Light/Dark palettes, concentric squircles, SMAppService login items, 16 GB OOM guardrails, and simulator/log filtering.",
