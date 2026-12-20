@@ -29,7 +29,10 @@ from app.schemas.runner_node import (
 
 router = APIRouter(prefix="/api/runners", tags=["runners"])
 
-HEARTBEAT_ONLINE_THRESHOLD_SEC = 45.0
+# Allows remote macOS Markov Agent nodes on Vercel Cloud to enter 5.5-minute
+# eco-sleep when idle (so Neon Postgres scales to zero at $0/mo) while keeping
+# their badge Online ("В сети") in the UI.
+HEARTBEAT_ONLINE_THRESHOLD_SEC = 420.0
 
 
 def _compute_effective_status(node: RunnerNode, now: datetime) -> str:

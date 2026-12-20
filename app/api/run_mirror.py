@@ -28,7 +28,6 @@ from typing import Annotated
 from uuid import UUID
 
 import httpx
-import redis.asyncio as aioredis
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from fastapi.responses import StreamingResponse
 from sqlalchemy import select
@@ -36,11 +35,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.internal_runs import AuthenticatedWorker, require_worker_auth
 from app.auth.users import current_active_user
-from app.config import settings
 from app.db import get_async_session
 from app.models.run import Run
 from app.models.user import User
-from app.redis_bus import get_redis
+from app.redis_bus import get_binary_redis, get_redis
 
 logger = logging.getLogger(__name__)
 
@@ -54,18 +52,8 @@ MAX_IN_PROCESS_FRAMES = 32
 _LATEST_FRAMES: dict[str, tuple[float, bytes]] = {}
 _FRAME_CONDITIONS: dict[str, asyncio.Event] = {}
 
-# Binary Redis client (decode_responses=False) for storing raw JPEG bytes cleanly
-_binary_redis: aioredis.Redis | None = None
-
-
-def _get_binary_redis() -> aioredis.Redis:
-    global _binary_redis
-    if _binary_redis is None:
-        _binary_redis = aioredis.from_url(
-            settings.redis_url,
-            decode_responses=False,
-        )
-    return _binary_redis
+def _get_binary_redis():
+    return get_binary_redis()
 
 
 def _mirror_base_url() -> str:

@@ -620,6 +620,15 @@ def localize_help_article_dict(data: dict[str, Any], lang: str) -> dict[str, Any
 # ── Release Notes (English translations by version) ──────────────────────────
 
 RELEASE_NOTES_EN: dict[str, dict[str, str]] = {
+    "0.16.4": {
+        "title": "Zero-Cost Vercel Cloud Deployment ($0/mo) with Neon Postgres & Smart Mac Agent Eco-Sleep",
+        "excerpt": "Added instant serverless cold-boot support on Vercel with automatic Neon Postgres discovery, zero-Redis cloud operation, and smart idle eco-sleep in MarkovAgent.app so cloud databases scale to zero when idle.",
+        "body_md": (
+            "## What's new in v0.16.4\n\n"
+            "- **Resilient Vercel Cloud serverless startup** — the cloud backend now boots in milliseconds, automatically connects to Neon Postgres (including vector search for the knowledge base), and operates cleanly without requiring a separate paid cache service.\n"
+            "- **Smart cloud eco-sleep in `MarkovAgent.app`** — when no test runs are queued, the macOS client smoothly slows its cloud check-ins to once every `5.5 minutes` (while remaining *Online*), allowing the cloud database to automatically sleep at zero cost (`$0/mo`) during idle hours."
+        ),
+    },
     "0.16.3": {
         "title": "Behind-Window Liquid Glass Translucency & 1:1 Figma-to-SwiftUI Visual Parity in MarkovAgent.app",
         "excerpt": "Enabled live behind-window macOS 27.3 wallpaper translucency across the floating sidebar, frosted window canvas, and menu bar popover, and aligned every SwiftUI tab 1:1 with the Figma design system.",

@@ -16,7 +16,9 @@ from app.models.runner_node import RunnerNode
 from app.redis_bus import get_redis
 
 HEARTBEAT_FRESHNESS_SEC = 15
-RUNNER_NODE_FRESHNESS_SEC = 45
+# 7-minute window covers remote Mac nodes in 5.5-minute cloud eco-sleep
+# (preserving Neon Postgres scale-to-zero when no runs are queued).
+RUNNER_NODE_FRESHNESS_SEC = 420
 HEARTBEAT_KEY = "worker:heartbeat"
 
 public_router = APIRouter(prefix="/api/worker", tags=["worker"])

@@ -2,13 +2,17 @@
 
 import asyncio
 import logging
+import os
 from contextlib import asynccontextmanager
 
 from alembic import command
 from alembic.config import Config
 from pathlib import Path as _Path
+from sqlalchemy import text
+from sqlalchemy.ext.asyncio import create_async_engine
+from sqlalchemy.pool import NullPool
 
-from fastapi import FastAPI, Query
+from fastapi import FastAPI, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.openapi.docs import get_swagger_ui_html
 from fastapi.responses import HTMLResponse
@@ -52,7 +56,7 @@ from app.api import help as help_api
 from app.api import release_notes as release_notes_api
 from app.auth.users import auth_backend, fastapi_users
 from app.config import settings
-from app.db import engine
+from app.db import engine, normalize_asyncpg_url
 from app.models import (  # noqa: F401  registers all tables on Base.metadata
     AgentSettings,
     AppInstallation,
@@ -117,43 +121,14 @@ init_sentry(
 
 logger = logging.getLogger(__name__)
 
-
-def _run_migrations_sync() -> None:
-    """Run `alembic upgrade head` synchronously.
-
-    Must be called from a worker thread (via run_in_executor), NOT
-    from the main event loop: alembic's env.py wraps its online
-    migration runner in ``asyncio.run()``, which would blow up with
-    "asyncio.run() cannot be called from a running event loop" if
-    invoked directly from the FastAPI lifespan coroutine.
-    """
-    # Relative path resolves against the container's WORKDIR (/app),
-    # which is where the Dockerfile copies alembic.ini to.
-    cfg = Config("alembic.ini")
-    command.upgrade(cfg, "head")
-
-
-@asynccontextmanager
-async def lifespan(app: FastAPI):
-    # Startup: apply migrations, then seed.
-    logger.info("Running alembic upgrade head…")
-    loop = asyncio.get_running_loop()
-    await loop.run_in_executor(None, _run_migrations_sync)
-    logger.info("Migrations complete.")
-
-    await seed_initial_admin()
-    await seed_initial_models()
-    await seed_demo_apps()
-    await seed_help_articles()
-    await seed_release_notes()
-    yield
-    await engine.dispose()
+_EXPECTED_ALEMBIC_HEAD = "20261218_runner_nodes"
+_db_init_lock = asyncio.Lock()
+_db_status: dict[str, str] = {"state": "starting", "detail": ""}
 
 
 def _resolve_app_version() -> str:
     try:
         import tomllib
-        from pathlib import Path as _Path
 
         pyproj = _Path(__file__).resolve().parents[1] / "pyproject.toml"
         if pyproj.is_file():
@@ -163,10 +138,134 @@ def _resolve_app_version() -> str:
                 return v
     except Exception:
         pass
-    return "0.16.3"
+    return "0.16.4"
 
 
 APP_VERSION = _resolve_app_version()
+
+
+def _run_upgrade_with_connection(connection) -> None:
+    """Run ``alembic upgrade head`` directly on an active sync-bridged Connection
+    (no background thread or nested ``asyncio.run()`` needed)."""
+    backend_root = _Path(__file__).resolve().parents[1]
+    cfg = Config(str(backend_root / "alembic.ini"))
+    cfg.set_main_option("script_location", str(backend_root / "alembic"))
+    cfg.attributes["connection"] = connection
+    command.upgrade(cfg, "head")
+
+
+async def _initialize_database_if_needed() -> None:
+    """Idempotent, serverless-safe database bootstrap.
+
+    * Skips gracefully when ``DATABASE_URL`` is not yet attached on Vercel
+      (preventing ``500 FUNCTION_INVOCATION_FAILED`` in ``vercel_runtime.vc_init``).
+    * Fast-paths in ~15 ms on warm/cold serverless boots when schema is already
+      at ``_EXPECTED_ALEMBIC_HEAD``, admin user exists, and ``APP_VERSION``
+      release note is seeded.
+    * Enables ``pgvector``, applies all Alembic migrations over a direct/NullPool
+      connection, and runs idempotent seeds on a brand-new Neon database.
+    """
+    async with _db_init_lock:
+        if _db_status.get("state") == "ok":
+            return
+
+        if not settings.is_database_configured:
+            _db_status["state"] = "unconfigured"
+            _db_status["detail"] = (
+                "DATABASE_URL is not configured yet; attach Neon Postgres in Vercel Storage."
+            )
+            logger.warning("%s", _db_status["detail"])
+            return
+
+        # 1. Fast-path check on existing database (~15 ms single connection)
+        current_ver: str | None = None
+        user_cnt: int = 0
+        rn_has_current: bool = False
+        try:
+            async with engine.connect() as conn:
+                current_ver = (
+                    await conn.execute(
+                        text("SELECT version_num FROM alembic_version LIMIT 1")
+                    )
+                ).scalar_one_or_none()
+                if current_ver == _EXPECTED_ALEMBIC_HEAD:
+                    user_cnt = int(
+                        (
+                            await conn.execute(text("SELECT count(*) FROM users"))
+                        ).scalar_one_or_none()
+                        or 0
+                    )
+                    rn_has_current = (
+                        await conn.execute(
+                            text(
+                                "SELECT 1 FROM release_notes WHERE version = :ver LIMIT 1"
+                            ),
+                            {"ver": APP_VERSION},
+                        )
+                    ).scalar_one_or_none() is not None
+        except Exception:
+            # Fresh Neon database without alembic_version table yet — fall through to upgrade
+            current_ver = None
+
+        if current_ver == _EXPECTED_ALEMBIC_HEAD and user_cnt > 0:
+            if not rn_has_current:
+                logger.info(
+                    "Schema at head (%s); syncing release notes & help for v%s…",
+                    current_ver,
+                    APP_VERSION,
+                )
+                await seed_help_articles()
+                await seed_release_notes()
+            _db_status["state"] = "ok"
+            _db_status["detail"] = current_ver
+            logger.info(
+                "Database ready at head (%s) — skipped cold-boot migrations.",
+                current_ver,
+            )
+            return
+
+        # 2. Full migration + initial seed (brand-new DB or schema upgrade)
+        logger.info("Running async alembic upgrade head…")
+        raw_mig_url = (
+            os.environ.get("DATABASE_URL_UNPOOLED")
+            or os.environ.get("POSTGRES_URL_NON_POOLING")
+            or settings.database_url
+        )
+        clean_mig_url, mig_connect_args = normalize_asyncpg_url(raw_mig_url)
+        mig_engine = create_async_engine(
+            clean_mig_url,
+            poolclass=NullPool,
+            connect_args=mig_connect_args,
+        )
+        try:
+            async with mig_engine.connect() as conn:
+                await conn.execute(text("CREATE EXTENSION IF NOT EXISTS vector"))
+                await conn.commit()
+                await conn.run_sync(_run_upgrade_with_connection)
+                await conn.commit()
+        finally:
+            await mig_engine.dispose()
+        logger.info("Migrations complete.")
+
+        await seed_initial_admin()
+        await seed_initial_models()
+        await seed_demo_apps()
+        await seed_help_articles()
+        await seed_release_notes()
+        _db_status["state"] = "ok"
+        _db_status["detail"] = _EXPECTED_ALEMBIC_HEAD
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    try:
+        await _initialize_database_if_needed()
+    except Exception as exc:
+        _db_status["state"] = "error"
+        _db_status["detail"] = f"{type(exc).__name__}: {exc}"
+        logger.exception("Database startup initialization failed: %s", exc)
+    yield
+    await engine.dispose()
 
 
 app = FastAPI(
@@ -237,6 +336,23 @@ app.add_middleware(
 # the extra dep.
 from app.middleware import LoginRateLimitMiddleware  # noqa: E402
 app.add_middleware(LoginRateLimitMiddleware)
+
+
+@app.middleware("http")
+async def _lazy_db_init_middleware(request: Request, call_next):
+    """Retry DB initialization lazily if the cold boot raced Neon wake-up."""
+    if (
+        _db_status.get("state") in ("starting", "error")
+        and settings.is_database_configured
+        and request.url.path != "/health"
+    ):
+        try:
+            await _initialize_database_if_needed()
+        except Exception as exc:
+            _db_status["state"] = "error"
+            _db_status["detail"] = f"{type(exc).__name__}: {exc}"
+            logger.warning("Lazy DB init retry failed: %s", exc)
+    return await call_next(request)
 
 
 _SWAGGER_DARK_INJECTION = """
@@ -452,7 +568,20 @@ async def custom_swagger_ui_html(theme: str = Query("light")) -> HTMLResponse:
 
 @app.get("/health", tags=["system"])
 async def health() -> dict[str, str]:
-    return {"status": "ok"}
+    if _db_status.get("state") in ("starting", "error") and settings.is_database_configured:
+        try:
+            await _initialize_database_if_needed()
+        except Exception as exc:
+            _db_status["state"] = "error"
+            _db_status["detail"] = f"{type(exc).__name__}: {exc}"
+    resp: dict[str, str] = {
+        "status": "ok",
+        "version": APP_VERSION,
+        "database": _db_status.get("state", "unknown"),
+    }
+    if _db_status.get("state") != "ok" and _db_status.get("detail"):
+        resp["detail"] = _db_status["detail"]
+    return resp
 
 
 # --- Auth routes -------------------------------------------------------------
@@ -501,7 +630,7 @@ app.include_router(internal_runs_api.router)
 # PER-163: host-services launcher config endpoint
 from app.api import internal_chat_model as internal_chat_model_api  # noqa: E402
 app.include_router(internal_chat_model_api.router)
-# PER-164: dedicated UI-grounder (UI-TARS et al) — separate llama-server on :8081
+# PER-164: dedicated UI-grounder — separate llama-server on :8081
 from app.api import internal_grounder as internal_grounder_api  # noqa: E402
 app.include_router(internal_grounder_api.router)
 app.include_router(hf_models_api.router)

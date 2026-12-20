@@ -1,6 +1,6 @@
 [project]
 name = "testing-agent-backend"
-version = "0.16.3"
+version = "0.16.4"
 description = "FastAPI backend for Testing Agent"
 requires-python = ">=3.11"
 dependencies = [

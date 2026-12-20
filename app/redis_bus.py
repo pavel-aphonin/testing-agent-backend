@@ -26,7 +26,9 @@ permission to see the contents of that channel before subscribing.
 
 from __future__ import annotations
 
+import asyncio
 import json
+import time
 from collections.abc import AsyncIterator
 from typing import Any
 
@@ -43,19 +45,180 @@ def channel_for_download(download_id: str) -> str:
     return f"download:{download_id}:events"
 
 
-_redis: aioredis.Redis | None = None
+class _InMemoryPubSub:
+    """Lightweight in-process async Pub/Sub shim matching ``redis.asyncio``."""
+
+    def __init__(
+        self,
+        hub: dict[str, set[asyncio.Queue[Any]]],
+        *,
+        decode_responses: bool,
+    ) -> None:
+        self._hub = hub
+        self._decode = decode_responses
+        self._queue: asyncio.Queue[tuple[str, bytes]] = asyncio.Queue(maxsize=512)
+        self._channels: set[str] = set()
+
+    def _format_data(self, raw: bytes) -> str | bytes:
+        return raw.decode("utf-8", errors="replace") if self._decode else raw
+
+    async def subscribe(self, *channels: str) -> None:
+        for ch in channels:
+            self._channels.add(ch)
+            self._hub.setdefault(ch, set()).add(self._queue)
+
+    async def unsubscribe(self, *channels: str) -> None:
+        targets = list(channels) if channels else list(self._channels)
+        for ch in targets:
+            self._channels.discard(ch)
+            subs = self._hub.get(ch)
+            if subs is not None:
+                subs.discard(self._queue)
+                if not subs:
+                    self._hub.pop(ch, None)
+
+    async def get_message(
+        self,
+        ignore_subscribe_messages: bool = True,  # noqa: ARG002
+        timeout: float = 0.0,
+    ) -> dict[str, Any] | None:
+        try:
+            if timeout and timeout > 0:
+                ch, raw = await asyncio.wait_for(self._queue.get(), timeout=timeout)
+            else:
+                ch, raw = self._queue.get_nowait()
+        except (asyncio.QueueEmpty, TimeoutError):
+            return None
+        return {
+            "type": "message",
+            "channel": ch,
+            "data": self._format_data(raw),
+        }
+
+    async def listen(self) -> AsyncIterator[dict[str, Any]]:
+        while self._channels:
+            ch, raw = await self._queue.get()
+            yield {
+                "type": "message",
+                "channel": ch,
+                "data": self._format_data(raw),
+            }
+
+    async def close(self) -> None:
+        await self.unsubscribe()
 
 
-def get_redis() -> aioredis.Redis:
-    """Module-level singleton. The connection pool handles concurrency."""
+_SHARED_KV_STORE: dict[str, tuple[float | None, bytes]] = {}
+_SHARED_PUBSUB_HUB: dict[str, set[asyncio.Queue[Any]]] = {}
+_MAX_SHIM_KEYS = 2048
+
+
+class InMemoryRedisShim:
+    """Zero-latency in-process fallback used on Vercel Free Tier when no external
+    Redis service is provisioned (avoiding DNS timeouts to ``redis://redis:6379``)."""
+
+    def __init__(self, *, decode_responses: bool = True) -> None:
+        self._decode = decode_responses
+
+    def _encode(self, value: str | bytes) -> bytes:
+        return value if isinstance(value, bytes) else str(value).encode("utf-8")
+
+    def _decode_val(self, raw: bytes) -> str | bytes:
+        return raw.decode("utf-8", errors="replace") if self._decode else raw
+
+    async def get(self, key: str) -> str | bytes | None:
+        entry = _SHARED_KV_STORE.get(key)
+        if entry is None:
+            return None
+        expires_at, raw = entry
+        if expires_at is not None and time.monotonic() > expires_at:
+            _SHARED_KV_STORE.pop(key, None)
+            return None
+        return self._decode_val(raw)
+
+    async def set(
+        self,
+        key: str,
+        value: str | bytes,
+        ex: int | float | None = None,
+    ) -> bool:
+        if len(_SHARED_KV_STORE) >= _MAX_SHIM_KEYS and key not in _SHARED_KV_STORE:
+            # Evict expired keys first, then oldest inserted key
+            now = time.monotonic()
+            expired = [
+                k
+                for k, (exp, _) in _SHARED_KV_STORE.items()
+                if exp is not None and now > exp
+            ]
+            for k in expired:
+                _SHARED_KV_STORE.pop(k, None)
+            if len(_SHARED_KV_STORE) >= _MAX_SHIM_KEYS:
+                oldest = next(iter(_SHARED_KV_STORE), None)
+                if oldest is not None:
+                    _SHARED_KV_STORE.pop(oldest, None)
+        expires_at = (time.monotonic() + float(ex)) if ex is not None else None
+        _SHARED_KV_STORE[key] = (expires_at, self._encode(value))
+        return True
+
+    async def setex(self, key: str, time_sec: int | float, value: str | bytes) -> bool:
+        return await self.set(key, value, ex=time_sec)
+
+    async def delete(self, *keys: str) -> int:
+        removed = 0
+        for k in keys:
+            if _SHARED_KV_STORE.pop(k, None) is not None:
+                removed += 1
+        return removed
+
+    async def publish(self, channel: str, message: str | bytes) -> int:
+        subs = list(_SHARED_PUBSUB_HUB.get(channel) or ())
+        if not subs:
+            return 0
+        raw = self._encode(message)
+        delivered = 0
+        for q in subs:
+            try:
+                q.put_nowait((channel, raw))
+                delivered += 1
+            except asyncio.QueueFull:
+                pass
+        return delivered
+
+    def pubsub(self) -> _InMemoryPubSub:
+        return _InMemoryPubSub(_SHARED_PUBSUB_HUB, decode_responses=self._decode)
+
+
+_redis: aioredis.Redis | InMemoryRedisShim | None = None
+_binary_redis: aioredis.Redis | InMemoryRedisShim | None = None
+
+
+def get_redis() -> aioredis.Redis | InMemoryRedisShim:
+    """Module-level singleton. Falls back to in-memory shim on serverless without Redis."""
     global _redis
     if _redis is None:
-        _redis = aioredis.from_url(
-            settings.redis_url,
-            encoding="utf-8",
-            decode_responses=True,
-        )
+        if settings.use_in_memory_redis:
+            _redis = InMemoryRedisShim(decode_responses=True)
+        else:
+            _redis = aioredis.from_url(
+                settings.redis_url,
+                encoding="utf-8",
+                decode_responses=True,
+            )
     return _redis
+
+
+def get_binary_redis() -> aioredis.Redis | InMemoryRedisShim:
+    """Binary-safe Redis client (``decode_responses=False``) for raw JPEG mirror frames."""
+    global _binary_redis
+    if _binary_redis is None:
+        if settings.use_in_memory_redis:
+            _binary_redis = InMemoryRedisShim(decode_responses=False)
+        else:
+            _binary_redis = aioredis.from_url(
+                settings.redis_url,
+                decode_responses=False,
+            )
+    return _binary_redis
 
 
 # --- generic helpers ---------------------------------------------------------

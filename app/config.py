@@ -1,7 +1,14 @@
 """Application configuration loaded from environment variables."""
 
-from pydantic import field_validator
+import os
+
+from pydantic import field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+DEFAULT_DOCKER_DATABASE_URL = (
+    "postgresql+asyncpg://testing_agent:testing_agent@postgres:5432/testing_agent"
+)
+DEFAULT_DOCKER_REDIS_URL = "redis://redis:6379/0"
 
 
 class Settings(BaseSettings):
@@ -16,10 +23,10 @@ class Settings(BaseSettings):
     deployment_mode: str = "dev"
 
     # Database
-    database_url: str = "postgresql+asyncpg://testing_agent:testing_agent@postgres:5432/testing_agent"
+    database_url: str = DEFAULT_DOCKER_DATABASE_URL
 
     # Redis
-    redis_url: str = "redis://redis:6379/0"
+    redis_url: str = DEFAULT_DOCKER_REDIS_URL
 
     # JWT — empty default + validator below, same policy as worker_token.
     # A previous placeholder "change_me" was a P1 security finding
@@ -77,15 +84,13 @@ class Settings(BaseSettings):
     # Default points at Gemma (small, fast, multimodal with mmproj).
     llm_base_url: str = "http://llm:8080"
     # LLM for RAG answer generation — separate from the agent's chat LLM
-    # because RAG benefits from larger/better models (Qwen3-8B Instruct).
+    # because RAG benefits from larger/better models (Llama-3.3-70B / Gemma-4-26B).
     # Empty → falls back to llm_base_url.
     rag_llm_base_url: str = ""
-    # Embeddings: by default we share the chat URL, but on macOS we run
-    # a separate llama-server with a real embedding model (Qwen3-Embedding-8B)
-    # on a second port because Gemma's 2560-dim embeddings exceed pgvector's
-    # HNSW max (2000).
+    # Embeddings: by default we share the chat URL, or on macOS we can run
+    # a dedicated embedding server on a second port.
     embedding_base_url: str = ""  # empty → falls back to llm_base_url
-    # Reranker (Qwen3-Reranker-8B) — optional second stage after vector search.
+    # Reranker — optional second stage after vector search.
     # Empty → reranking is skipped and RAG uses vector-search order directly.
     reranker_base_url: str = ""
     llm_models_dir: str = "/var/lib/llm-models"
@@ -271,6 +276,64 @@ class Settings(BaseSettings):
     # vectors corrupted similarity scores in pgvector.
     embedding_model_name: str = "embeddings"
     embedding_request_timeout_sec: float = 10.0
+
+    @model_validator(mode="after")
+    def _auto_discover_serverless_urls(self) -> "Settings":
+        """On Vercel serverless, auto-discover Marketplace Postgres / Redis URLs
+        (e.g. Neon `DATABASE_URL` / `POSTGRES_URL`) when the Docker default is still set."""
+        if os.environ.get("VERCEL"):
+            if (
+                not self.database_url.strip()
+                or self.database_url == DEFAULT_DOCKER_DATABASE_URL
+            ):
+                for key in (
+                    "DATABASE_URL",
+                    "DATABASE_URL_POOLED",
+                    "POSTGRES_URL",
+                    "NEON_DATABASE_URL",
+                    "POSTGRES_PRISMA_URL",
+                    "DATABASE_URL_UNPOOLED",
+                    "POSTGRES_URL_NON_POOLING",
+                ):
+                    candidate = (os.environ.get(key) or "").strip()
+                    if candidate and "@postgres:5432/" not in candidate:
+                        self.database_url = candidate
+                        break
+
+            if (
+                not self.redis_url.strip()
+                or self.redis_url == DEFAULT_DOCKER_REDIS_URL
+            ):
+                for key in ("REDIS_URL", "UPSTASH_REDIS_URL", "KV_URL"):
+                    candidate = (os.environ.get(key) or "").strip()
+                    if candidate and candidate != DEFAULT_DOCKER_REDIS_URL:
+                        self.redis_url = candidate
+                        break
+        return self
+
+    @property
+    def is_serverless(self) -> bool:
+        return bool(os.environ.get("VERCEL"))
+
+    @property
+    def is_database_configured(self) -> bool:
+        raw = (self.database_url or "").strip()
+        if not raw:
+            return False
+        if self.is_serverless and "@postgres:5432/" in raw:
+            return False
+        return True
+
+    @property
+    def use_in_memory_redis(self) -> bool:
+        raw = (self.redis_url or "").strip()
+        if raw.startswith("memory://"):
+            return True
+        if self.is_serverless and (
+            not raw or raw.startswith("redis://redis:6379")
+        ):
+            return True
+        return False
 
 
 settings = Settings()

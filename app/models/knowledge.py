@@ -28,8 +28,8 @@ from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.db import Base
 
-# Embedding dimensionality. Qwen3-Embedding-8B full output (4096 dim).
-# Uses IVFFlat index (no dim limit, unlike HNSW's 2000 max).
+# Embedding dimensionality (4096 dim).
+# No ANN index on 4096 dims — pgvector HNSW and IVFFlat both cap at 2000 dims.
 EMBEDDING_DIM = 4096
 
 

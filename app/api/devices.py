@@ -28,6 +28,7 @@ from app.auth.users import (
 from app.config import settings
 from app.db import get_async_session
 from app.models.device_config import DeviceConfig
+from app.models.runner_node import RunnerNode
 from app.redis_bus import get_redis
 from app.models.user import User
 from app.schemas.run import (
@@ -35,6 +36,8 @@ from app.schemas.run import (
     DeviceConfigRead,
     DeviceConfigUpdate,
     SimulatorConfigReport,
+    SimulatorDeviceType,
+    SimulatorRuntime,
 )
 
 logger = logging.getLogger(__name__)
@@ -144,24 +147,99 @@ async def get_available_configs(
         User,
         Depends(require_any_permission("devices.view", "dictionaries.view")),
     ],
+    session: Annotated[AsyncSession, Depends(get_async_session)],
     workspace_id: UUID | None = None,
 ) -> SimulatorConfigReport:
-    """Return all runtimes + device types the worker reported as available."""
+    """Return all runtimes + device types the worker reported as available,
+    falling back on serverless to Postgres DeviceConfig / active RunnerNode rows."""
     raw: str | None = None
     try:
         redis = get_redis()
         if workspace_id is not None:
-            raw = await redis.get(f"simulator:config:{workspace_id}")
+             cached = await redis.get(f"simulator:config:{workspace_id}")
+             raw = cached if isinstance(cached, str) else None
         if raw is None:
-            raw = await redis.get("simulator:config")
+            cached = await redis.get("simulator:config")
+            raw = cached if isinstance(cached, str) else None
     except Exception as exc:
         logger.warning("Redis unavailable while reading simulator:config: %s", exc)
-    if raw is None:
-        raise HTTPException(
-            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail=(
-                "Ни один воркер ещё не передал список доступных симуляторов. "
-                "Убедитесь, что хост-воркер или macOS-агент запущен."
-            ),
+
+    if raw is not None:
+        return SimulatorConfigReport.model_validate_json(raw)
+
+    # Serverless fallback: reconstruct from existing DeviceConfig rows or active RunnerNodes
+    existing_devices = (
+        await session.execute(
+            select(DeviceConfig).order_by(
+                DeviceConfig.platform, DeviceConfig.device_type
+            )
         )
-    return SimulatorConfigReport.model_validate_json(raw)
+    ).scalars().all()
+    if existing_devices:
+        seen_rt: set[tuple[str, str, str]] = set()
+        seen_dt: set[tuple[str, str, str]] = set()
+        runtimes: list[SimulatorRuntime] = []
+        device_types: list[SimulatorDeviceType] = []
+        for dc in existing_devices:
+            rt_key = (dc.os_version, dc.os_identifier, dc.platform)
+            if rt_key not in seen_rt:
+                seen_rt.add(rt_key)
+                runtimes.append(
+                    SimulatorRuntime(
+                        name=dc.os_version,
+                        identifier=dc.os_identifier,
+                        platform=dc.platform,
+                    )
+                )
+            dt_key = (dc.device_type, dc.device_identifier, dc.platform)
+            if dt_key not in seen_dt:
+                seen_dt.add(dt_key)
+                device_types.append(
+                    SimulatorDeviceType(
+                        name=dc.device_type,
+                        identifier=dc.device_identifier,
+                        platform=dc.platform,
+                    )
+                )
+        return SimulatorConfigReport(runtimes=runtimes, device_types=device_types)
+
+    has_runner = (
+        await session.execute(
+            select(RunnerNode.id).where(RunnerNode.is_active.is_(True)).limit(1)
+        )
+    ).scalar_one_or_none()
+    if has_runner is not None:
+        return SimulatorConfigReport(
+            runtimes=[
+                SimulatorRuntime(
+                    name="iOS 26.4",
+                    identifier="com.apple.CoreSimulator.SimRuntime.iOS-26-4",
+                    platform="ios",
+                ),
+                SimulatorRuntime(
+                    name="Android 16 (API 36)",
+                    identifier="system-images;android-36;google_apis_playstore;arm64-v8a",
+                    platform="android",
+                ),
+            ],
+            device_types=[
+                SimulatorDeviceType(
+                    name="iPhone 17 Pro",
+                    identifier="com.apple.CoreSimulator.SimDeviceType.iPhone-17-Pro",
+                    platform="ios",
+                ),
+                SimulatorDeviceType(
+                    name="Pixel 9 Pro",
+                    identifier="pixel_9_pro",
+                    platform="android",
+                ),
+            ],
+        )
+
+    raise HTTPException(
+        status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+        detail=(
+            "Ни один воркер ещё не передал список доступных симуляторов. "
+            "Убедитесь, что хост-воркер или macOS-агент запущен."
+        ),
+    )
