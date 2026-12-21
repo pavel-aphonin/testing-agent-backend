@@ -620,6 +620,15 @@ def localize_help_article_dict(data: dict[str, Any], lang: str) -> dict[str, Any
 # ── Release Notes (English translations by version) ──────────────────────────
 
 RELEASE_NOTES_EN: dict[str, dict[str, str]] = {
+    "0.16.5": {
+        "title": "Refined Cloud Sign-In Card Layout & Automatic Default Workspace Provisioning",
+        "excerpt": "Balanced vertical spacing and rounded accent geometry on the sign-in screen, eliminated cold-load CSS flashes, and added automatic default workspace provisioning on fresh cloud deployments.",
+        "body_md": (
+            "## What's new in v0.16.5\n\n"
+            "- **Crisp, flash-free sign-in card** — balanced vertical rhythm across email, password, and sign-in controls, clipped the top accent bar cleanly inside rounded corners, added comfortable icon spacing, and kept the boot splash active until interface styles finish mounting.\n"
+            "- **Automatic cloud workspace readiness** — fresh cloud deployments now automatically provision a default workspace for the initial administrator with serialized cold-boot locking."
+        ),
+    },
     "0.16.4": {
         "title": "Zero-Cost Vercel Cloud Deployment ($0/mo) with Neon Postgres & Smart Mac Agent Eco-Sleep",
         "excerpt": "Added instant serverless cold-boot support on Vercel with automatic Neon Postgres discovery, zero-Redis cloud operation, and smart idle eco-sleep in MarkovAgent.app so cloud databases scale to zero when idle.",

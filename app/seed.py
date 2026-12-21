@@ -10,9 +10,11 @@ until that migration completes — `seed_initial_models()` therefore
 seeds nothing and just logs a hint.
 """
 
+import os
+
 from fastapi_users.exceptions import UserAlreadyExists
 from fastapi_users_db_sqlalchemy import SQLAlchemyUserDatabase
-from sqlalchemy import select, text
+from sqlalchemy import func, select, text
 
 from app.auth.users import UserManager
 from app.config import settings
@@ -159,50 +161,152 @@ async def seed_ref_defect_kinds() -> None:
             print(f"[seed] Skipped ref_defect_kinds/statuses seed update: {exc}")
 
 
-async def seed_initial_admin() -> None:
-    """Create the first admin if the users table is empty.
-
-    After creating the user, link them to the system 'admin' role.
-    """
-    await seed_ref_defect_kinds()
+async def _ensure_default_workspace(admin_user_id) -> None:
+    """Create a default active workspace + owner membership on brand-new deployments."""
+    from app.models.workspace import Workspace, WorkspaceMember, WsRole
 
     async with async_session_maker() as session:
-        result = await session.execute(select(User).limit(1))
-        if result.scalar_one_or_none() is not None:
-            print("[seed] Users already exist, skipping admin seed.")
+        ws_count = int(
+            (
+                await session.execute(
+                    select(func.count(Workspace.id)).where(
+                        Workspace.is_group.is_(False)
+                    )
+                )
+            ).scalar_one_or_none()
+            or 0
+        )
+        if ws_count > 0:
             return
+
+        ws = Workspace(
+            code="alfa-mobile-qa",
+            name="Альфа-Мобайл QA",
+            description="Основное рабочее пространство мобильного ИИ-тестирования",
+            is_archived=False,
+            is_group=False,
+            created_by_user_id=admin_user_id,
+        )
+        session.add(ws)
+        await session.flush()
+        session.add(
+            WorkspaceMember(
+                workspace_id=ws.id,
+                user_id=admin_user_id,
+                role=WsRole.OWNER.value,
+            )
+        )
+        await session.commit()
+        print(f"[seed] Created default workspace '{ws.name}' ({ws.id})")
+
+
+async def seed_initial_admin() -> None:
+    """Create the first admin if the users table is empty (or sync bootstrap
+    admin password on single-user serverless setups) and ensure a default workspace."""
+    await seed_ref_defect_kinds()
+
+    target_email = settings.initial_admin_email.strip()
+    admin_user_id = None
 
     async with async_session_maker() as session:
         user_db = SQLAlchemyUserDatabase(session, User)
         user_manager = UserManager(user_db)
 
-        try:
-            user = await user_manager.create(
-                UserCreate(
-                    email=settings.initial_admin_email,
-                    password=settings.initial_admin_password,
-                    is_superuser=True,
-                    is_verified=True,
-                    role="admin",
-                    must_change_password=False,
+        existing_admin = (
+            await session.execute(
+                select(User).where(
+                    func.lower(User.email) == target_email.lower()
                 )
             )
-            # Link to the system admin role
-            admin_role = await session.execute(
-                select(Role).where(Role.code == "admin")
-            )
-            role_obj = admin_role.scalar_one_or_none()
-            if role_obj:
-                result = await session.execute(
-                    select(User).where(User.id == user.id)
-                )
-                user_obj = result.scalar_one()
-                user_obj.role_id = role_obj.id
-                await session.commit()
+        ).scalar_one_or_none()
 
-            print(f"[seed] Created initial admin: {user.email}")
-        except UserAlreadyExists:
-            print(f"[seed] Admin {settings.initial_admin_email} already exists.")
+        total_users = int(
+            (
+                await session.execute(select(func.count(User.id)))
+            ).scalar_one_or_none()
+            or 0
+        )
+
+        if existing_admin is not None:
+            admin_user_id = existing_admin.id
+            changed = False
+            if not existing_admin.is_active or not existing_admin.is_superuser or not existing_admin.is_verified:
+                existing_admin.is_active = True
+                existing_admin.is_superuser = True
+                existing_admin.is_verified = True
+                changed = True
+
+            if existing_admin.role_id is None:
+                role_obj = (
+                    await session.execute(
+                        select(Role).where(Role.code == "admin")
+                    )
+                ).scalar_one_or_none()
+                if role_obj is not None:
+                    existing_admin.role_id = role_obj.id
+                    changed = True
+
+            force_sync = os.environ.get("SYNC_INITIAL_ADMIN_PASSWORD", "").strip().lower() in (
+                "1",
+                "true",
+                "yes",
+            )
+            if (settings.is_serverless and total_users == 1) or force_sync:
+                verified, updated_hash = user_manager.password_helper.verify_and_update(
+                    settings.initial_admin_password,
+                    existing_admin.hashed_password,
+                )
+                if not verified:
+                    existing_admin.hashed_password = user_manager.password_helper.hash(
+                        settings.initial_admin_password
+                    )
+                    changed = True
+                    print(f"[seed] Synced bootstrap password for admin: {existing_admin.email}")
+                elif updated_hash:
+                    existing_admin.hashed_password = updated_hash
+                    changed = True
+
+            if changed:
+                await session.commit()
+        elif total_users == 0:
+            try:
+                user = await user_manager.create(
+                    UserCreate(
+                        email=target_email,
+                        password=settings.initial_admin_password,
+                        is_superuser=True,
+                        is_verified=True,
+                        role="admin",
+                        must_change_password=False,
+                    )
+                )
+                admin_user_id = user.id
+                role_obj = (
+                    await session.execute(
+                        select(Role).where(Role.code == "admin")
+                    )
+                ).scalar_one_or_none()
+                if role_obj is not None:
+                    user_obj = (
+                        await session.execute(
+                            select(User).where(User.id == user.id)
+                        )
+                    ).scalar_one()
+                    user_obj.role_id = role_obj.id
+                    await session.commit()
+                print(f"[seed] Created initial admin: {user.email}")
+            except UserAlreadyExists:
+                print(f"[seed] Admin {target_email} already exists.")
+        else:
+            first_super = (
+                await session.execute(
+                    select(User.id).order_by(User.is_superuser.desc()).limit(1)
+                )
+            ).scalar_one_or_none()
+            admin_user_id = first_super
+
+    if admin_user_id is not None:
+        await _ensure_default_workspace(admin_user_id)
 
 
 async def seed_demo_apps() -> None:
@@ -587,6 +691,17 @@ async def seed_release_notes() -> None:
     from app.models.release_note import ReleaseNote
 
     notes = [
+        {
+            "version": "0.16.5",
+            "title": "Выверенная форма входа на облачном стенде и автоматическая инициализация первого рабочего пространства",
+            "excerpt": "Исправлена вёрстка и вертикальные пропорции карточки входа, устранено мигание стилей при первой загрузке и добавлено автоматическое создание рабочего пространства при развёртывании в облаке.",
+            "released_at": _dt(2026, 12, 21, 10, 25, tzinfo=_tz.utc),
+            "body_md": (
+                "## Что нового в v0.16.5\n\n"
+                "- **Аккуратная карточка входа без скачков стилей** — выровнены вертикальные отступы между полями электронной почты, пароля и кнопкой входа, убраны выступающие углы верхней акцентной полосы, добавлен комфортный отступ у иконок полей и синхронизировано снятие загрузочного экрана с применением стилей интерфейса.\n"
+                "- **Автоматическая готовность облачного пространства** — при первом запуске в облаке автоматически создаётся основное рабочее пространство с правами владельца для администратора и исключены гонки при одновременных холодных запросах."
+            ),
+        },
         {
             "version": "0.16.4",
             "title": "Облачный режим на Vercel ($0/мес) с базой Neon Postgres и энергосберегающим режимом ожидания Mac-агента",

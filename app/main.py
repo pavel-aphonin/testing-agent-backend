@@ -138,10 +138,11 @@ def _resolve_app_version() -> str:
                 return v
     except Exception:
         pass
-    return "0.16.4"
+    return "0.16.5"
 
 
 APP_VERSION = _resolve_app_version()
+_PG_BOOTSTRAP_ADVISORY_LOCK_ID = 88472016
 
 
 def _run_upgrade_with_connection(connection) -> None:
@@ -154,17 +155,40 @@ def _run_upgrade_with_connection(connection) -> None:
     command.upgrade(cfg, "head")
 
 
-async def _initialize_database_if_needed() -> None:
-    """Idempotent, serverless-safe database bootstrap.
+async def _check_db_fast_ready(conn) -> tuple[str | None, bool]:
+    """Return ``(current_alembic_ver, fully_seeded_for_current_version)``."""
+    current_ver = (
+        await conn.execute(
+            text("SELECT version_num FROM alembic_version LIMIT 1")
+        )
+    ).scalar_one_or_none()
+    if current_ver != _EXPECTED_ALEMBIC_HEAD:
+        return current_ver, False
+    row = (
+        await conn.execute(
+            text(
+                "SELECT "
+                "  (SELECT count(*) FROM users) AS u_cnt, "
+                "  (SELECT count(*) FROM workspaces WHERE is_group = false) AS ws_cnt, "
+                "  (SELECT count(*) FROM help_articles) AS h_cnt, "
+                "  EXISTS(SELECT 1 FROM release_notes WHERE version = :ver) AS has_rn"
+            ),
+            {"ver": APP_VERSION},
+        )
+    ).first()
+    if row is None:
+        return current_ver, False
+    ready = (
+        int(row.u_cnt or 0) > 0
+        and int(row.ws_cnt or 0) > 0
+        and int(row.h_cnt or 0) > 0
+        and bool(row.has_rn)
+    )
+    return current_ver, ready
 
-    * Skips gracefully when ``DATABASE_URL`` is not yet attached on Vercel
-      (preventing ``500 FUNCTION_INVOCATION_FAILED`` in ``vercel_runtime.vc_init``).
-    * Fast-paths in ~15 ms on warm/cold serverless boots when schema is already
-      at ``_EXPECTED_ALEMBIC_HEAD``, admin user exists, and ``APP_VERSION``
-      release note is seeded.
-    * Enables ``pgvector``, applies all Alembic migrations over a direct/NullPool
-      connection, and runs idempotent seeds on a brand-new Neon database.
-    """
+
+async def _initialize_database_if_needed() -> None:
+    """Idempotent, serverless-safe database bootstrap serialized via Postgres advisory lock."""
     async with _db_init_lock:
         if _db_status.get("state") == "ok":
             return
@@ -177,55 +201,27 @@ async def _initialize_database_if_needed() -> None:
             logger.warning("%s", _db_status["detail"])
             return
 
-        # 1. Fast-path check on existing database (~15 ms single connection)
+        # 1. Fast-path check (~15 ms single query on warm/cold serverless boots)
         current_ver: str | None = None
-        user_cnt: int = 0
-        rn_has_current: bool = False
+        fully_ready = False
         try:
             async with engine.connect() as conn:
-                current_ver = (
-                    await conn.execute(
-                        text("SELECT version_num FROM alembic_version LIMIT 1")
-                    )
-                ).scalar_one_or_none()
-                if current_ver == _EXPECTED_ALEMBIC_HEAD:
-                    user_cnt = int(
-                        (
-                            await conn.execute(text("SELECT count(*) FROM users"))
-                        ).scalar_one_or_none()
-                        or 0
-                    )
-                    rn_has_current = (
-                        await conn.execute(
-                            text(
-                                "SELECT 1 FROM release_notes WHERE version = :ver LIMIT 1"
-                            ),
-                            {"ver": APP_VERSION},
-                        )
-                    ).scalar_one_or_none() is not None
+                current_ver, fully_ready = await _check_db_fast_ready(conn)
         except Exception:
-            # Fresh Neon database without alembic_version table yet — fall through to upgrade
             current_ver = None
+            fully_ready = False
 
-        if current_ver == _EXPECTED_ALEMBIC_HEAD and user_cnt > 0:
-            if not rn_has_current:
-                logger.info(
-                    "Schema at head (%s); syncing release notes & help for v%s…",
-                    current_ver,
-                    APP_VERSION,
-                )
-                await seed_help_articles()
-                await seed_release_notes()
+        if fully_ready:
             _db_status["state"] = "ok"
-            _db_status["detail"] = current_ver
+            _db_status["detail"] = current_ver or _EXPECTED_ALEMBIC_HEAD
             logger.info(
-                "Database ready at head (%s) — skipped cold-boot migrations.",
+                "Database ready at head (%s, v%s) — skipped cold-boot migrations.",
                 current_ver,
+                APP_VERSION,
             )
             return
 
-        # 2. Full migration + initial seed (brand-new DB or schema upgrade)
-        logger.info("Running async alembic upgrade head…")
+        # 2. Serialize concurrent serverless cold-boots via Postgres advisory lock
         raw_mig_url = (
             os.environ.get("DATABASE_URL_UNPOOLED")
             or os.environ.get("POSTGRES_URL_NON_POOLING")
@@ -238,20 +234,53 @@ async def _initialize_database_if_needed() -> None:
             connect_args=mig_connect_args,
         )
         try:
-            async with mig_engine.connect() as conn:
-                await conn.execute(text("CREATE EXTENSION IF NOT EXISTS vector"))
-                await conn.commit()
-                await conn.run_sync(_run_upgrade_with_connection)
-                await conn.commit()
+            async with mig_engine.connect() as lock_conn:
+                await lock_conn.execute(
+                    text("SELECT pg_advisory_lock(:lid)"),
+                    {"lid": _PG_BOOTSTRAP_ADVISORY_LOCK_ID},
+                )
+                await lock_conn.commit()
+                try:
+                    # Re-check after acquiring lock in case a sibling worker just finished
+                    recheck_ver: str | None = None
+                    recheck_ready = False
+                    try:
+                        recheck_ver, recheck_ready = await _check_db_fast_ready(
+                            lock_conn
+                        )
+                        await lock_conn.commit()
+                    except Exception:
+                        await lock_conn.rollback()
+                        recheck_ver = None
+
+                    if not recheck_ready:
+                        if recheck_ver != _EXPECTED_ALEMBIC_HEAD:
+                            logger.info("Running async alembic upgrade head…")
+                            await lock_conn.execute(
+                                text("CREATE EXTENSION IF NOT EXISTS vector")
+                            )
+                            await lock_conn.commit()
+                            await lock_conn.run_sync(_run_upgrade_with_connection)
+                            await lock_conn.commit()
+                            logger.info("Migrations complete.")
+
+                        await seed_initial_admin()
+                        await seed_initial_models()
+                        await seed_demo_apps()
+                        await seed_help_articles()
+                        await seed_release_notes()
+                finally:
+                    try:
+                        await lock_conn.execute(
+                            text("SELECT pg_advisory_unlock(:lid)"),
+                            {"lid": _PG_BOOTSTRAP_ADVISORY_LOCK_ID},
+                        )
+                        await lock_conn.commit()
+                    except Exception:
+                        pass
         finally:
             await mig_engine.dispose()
-        logger.info("Migrations complete.")
 
-        await seed_initial_admin()
-        await seed_initial_models()
-        await seed_demo_apps()
-        await seed_help_articles()
-        await seed_release_notes()
         _db_status["state"] = "ok"
         _db_status["detail"] = _EXPECTED_ALEMBIC_HEAD
 
