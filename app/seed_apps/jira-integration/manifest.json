@@ -5,7 +5,7 @@
   "description": "Автоматически заводит баги в Jira из найденных агентом дефектов. Позволяет вручную создать issue из результатов запуска. Поддерживает Jira Cloud и Server.",
   "changelog": "**Интеграция с Jira Cloud и Jira Server.**\n\n- Автоматическое создание задач по найденным дефектам выбранных приоритетов (`defect.created`)\n- Кнопка ручного заведения задачи прямо со страницы результатов прогона (`run_actions`)\n- Гибкое сопоставление приоритетов справочника Маркова с приоритетами проекта Jira",
   "category": "integration",
-  "author": "Alfa Bank / Markov team",
+  "author": "Markov Team",
   "permissions_required": ["defects.view", "runs.view"],
   "role_required": [],
   "ui_slots": [
@@ -13,7 +13,7 @@
     {"slot": "run_actions", "label": "Создать в Jira", "icon": "BugOutlined", "path": "frontend/create_issue.html"}
   ],
   "settings_schema": [
-    {"code": "jira_url", "name": "URL Jira", "type": "string", "required": true, "description": "Например: https://alfa.atlassian.net"},
+    {"code": "jira_url", "name": "URL Jira", "type": "string", "required": true, "description": "Например: https://team.atlassian.net"},
     {"code": "api_email", "name": "Email для API", "type": "string", "required": true, "description": "Email учётной записи Jira Cloud"},
     {"code": "api_token", "name": "API-токен", "type": "secret", "required": true, "description": "Создаётся в Profile → Security → API tokens"},
     {"code": "project_key", "name": "Ключ проекта", "type": "string", "required": true, "description": "Например: MARKOV или QA"},

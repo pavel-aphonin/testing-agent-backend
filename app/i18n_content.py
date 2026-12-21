@@ -620,6 +620,15 @@ def localize_help_article_dict(data: dict[str, Any], lang: str) -> dict[str, Any
 # ── Release Notes (English translations by version) ──────────────────────────
 
 RELEASE_NOTES_EN: dict[str, dict[str, str]] = {
+    "0.16.6": {
+        "title": "Bilingual Product Landing Page on markov.artel-ai.dev & Unified Markov Brand Identity",
+        "excerpt": "Launched the public bilingual product showcase featuring the 13-role AI pipeline, macOS hardware tiers, and 1-click MarkovAgent.app download, with clean standalone Markov 'M' branding across all interfaces.",
+        "body_md": (
+            "## What's new in v0.16.6\n\n"
+            "- **Product landing page (`/` & `/welcome`)** — responsive bilingual (RU / EN) Light & Dark showcase highlighting autonomous state-graph exploration, the 13-role Western AI pipeline, tiered `MarkovAgent.app` profiles for Apple Silicon Macs, and Cloud vs Air-Gapped On-Premise deployment.\n"
+            "- **Clean standalone Markov brand mark** — removed third-party bank emblems across UI components and built-in extension packages while preserving the signature color palette."
+        ),
+    },
     "0.16.5": {
         "title": "Refined Cloud Sign-In Card Layout & Automatic Default Workspace Provisioning",
         "excerpt": "Balanced vertical spacing and rounded accent geometry on the sign-in screen, eliminated cold-load CSS flashes, and added automatic default workspace provisioning on fresh cloud deployments.",

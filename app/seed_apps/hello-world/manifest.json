@@ -5,7 +5,7 @@
   "description": "Эталонное приложение-пример. Показывает, как встроиться в сайдбар и обратиться к API Маркова через выданный installation-токен.",
   "changelog": "**Первый выпуск эталонного плагина.**\n\n- Пример встраивания в боковое меню (`sidebar`) и плавающий виджет (`corner`)\n- Авторизованное обращение к API Маркова через `installation`-токен песочницы\n- Подписка на серверное событие `defect.created` с отправкой во внешний Webhook",
   "category": "utility",
-  "author": "Alfa Bank / Markov team",
+  "author": "Markov Team",
   "permissions_required": ["runs.view", "defects.view"],
   "role_required": [],
   "ui_slots": [

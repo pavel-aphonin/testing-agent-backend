@@ -1,24 +1,24 @@
 {
   "code": "alfagen-integration",
-  "version": "2.0.4",
-  "changelog": "**Полная версия интерфейса.**\n\n- Переделали UI приложения: вместо набора заглушечных форм — полноценный клиент Sandbox API (чат, загрузка файлов, история сообщений, переключение модели)\n- Добавили подсказки по знаку `?` в настройках — для пользователей с разным опытом\n- Сгруппировали настройки: «Подключение», «Поведение», «Автообогащение»\n- Фикс: чекбокс «Скрыть из бокового меню» теперь действительно скрывает",
-  "name": "AlfaGen Sandbox",
-  "description": "Интеграция с корпоративным LLM-сервисом AlfaGen Sandbox. Позволяет запускать чаты с GenAI моделями (Qwen, Llama, gpt-oss), загружать документы для RAG, автоматически улучшать описания найденных дефектов и проводить анализ результатов запусков.\n\nДля работы необходим авторизационный ключ в формате UUID (выдаётся по email EYanovskaya@alfabank.ru, срок ~2 рабочих дня).\n\nДоступ к Sandbox API возможен только с IP-адресов VPN/VDI (0.2 RPS, срок 3 месяца).",
+  "version": "2.0.5",
+  "changelog": "**Обновление иконки и стека моделей.**\n\n- Обновлён значок интеграции на нейтральную эмблему ИИ-песочницы\n- Актуализирован список моделей (Llama 3.3, Gemma 4, Ministral 3, gpt-oss-120b)",
+  "name": "GenAI Sandbox",
+  "description": "Интеграция с корпоративным LLM-сервисом GenAI Sandbox. Позволяет запускать чаты с GenAI моделями (Llama 3.3, Gemma 4, Ministral 3, gpt-oss), загружать документы для RAG, автоматически улучшать описания найденных дефектов и проводить анализ результатов запусков.",
   "category": "integration",
-  "author": "Alfa Bank / Markov team",
+  "author": "Markov Team",
   "permissions_required": ["defects.view", "runs.view"],
   "role_required": [],
   "ui_slots": [
-    {"slot": "sidebar", "label": "AlfaGen", "icon": "RobotOutlined", "path": "frontend/index.html"},
-    {"slot": "run_actions", "label": "Анализ через AlfaGen", "icon": "ThunderboltOutlined", "path": "frontend/analyze_run.html"}
+    {"slot": "sidebar", "label": "GenAI Sandbox", "icon": "RobotOutlined", "path": "frontend/index.html"},
+    {"slot": "run_actions", "label": "Анализ через GenAI", "icon": "ThunderboltOutlined", "path": "frontend/analyze_run.html"}
   ],
   "settings_schema": [
-    {"code": "api_url", "name": "Адрес сервера", "type": "string", "required": true, "default": "https://agenapisandbox.moscow.alfaintra.net", "group": "Подключение", "description": "Куда отправлять запросы. По умолчанию — публичная песочница AlfaGen."},
-    {"code": "api_token", "name": "Ключ доступа", "type": "secret", "required": true, "group": "Подключение", "description": "Личный ключ в формате UUID. Запрашивается у EYanovskaya@alfabank.ru, выдают за 1–2 рабочих дня."},
+    {"code": "api_url", "name": "Адрес сервера", "type": "string", "required": true, "default": "https://genai-sandbox.internal", "group": "Подключение", "description": "Куда отправлять запросы корпоративной LLM-песочницы."},
+    {"code": "api_token", "name": "Ключ доступа", "type": "secret", "required": true, "group": "Подключение", "description": "Личный ключ доступа к API в формате UUID."},
     {"code": "system_id", "name": "Идентификатор системы", "type": "string", "required": true, "default": "sanduser", "group": "Подключение", "description": "Для песочницы всегда sanduser. В проде подскажет администратор."},
-    {"code": "default_model", "name": "Модель по умолчанию", "type": "enum", "enum_values": ["Qwen/QwQ-32B", "gpt-oss-120b", "/models/llama-3.3", "Qwen/Qwen3-Coder-Next", "qwen-2.5-32b-vl", "openai/qwen3-vl-30b-a3b-thinking"], "default": "Qwen/QwQ-32B", "required": true, "group": "Поведение", "description": "Какую модель использовать, если пользователь не выбрал явно."},
-    {"code": "enable_defect_enrichment", "name": "Улучшать описания дефектов", "type": "boolean", "default": false, "group": "Автообогащение", "description": "Когда агент находит дефект — AlfaGen автоматически переоформит описание: заголовок, шаги, ожидаемый и фактический результат."},
-    {"code": "enrichment_prompt", "name": "Инструкция для AlfaGen", "type": "text", "default": "Ты — senior QA-инженер. Переформулируй описание найденного дефекта в соответствии с ГОСТ: краткий заголовок, шаги воспроизведения, ожидаемый результат, фактический результат. Используй сухой технический стиль.", "group": "Автообогащение", "description": "Текст-инструкция, который получает модель. Можно писать на русском, поддерживаются многострочные инструкции."},
+    {"code": "default_model", "name": "Модель по умолчанию", "type": "enum", "enum_values": ["meta-llama/Llama-3.3-70B-Instruct", "google/gemma-4-26b-it", "mistralai/Ministral-3-8B-Instruct", "gpt-oss-120b"], "default": "meta-llama/Llama-3.3-70B-Instruct", "required": true, "group": "Поведение", "description": "Какую модель использовать, если пользователь не выбрал явно."},
+    {"code": "enable_defect_enrichment", "name": "Улучшать описания дефектов", "type": "boolean", "default": false, "group": "Автообогащение", "description": "Когда агент находит дефект — сервис автоматически переоформит описание: заголовок, шаги, ожидаемый и фактический результат."},
+    {"code": "enrichment_prompt", "name": "Инструкция для модели", "type": "text", "default": "Ты — senior QA-инженер. Переформулируй описание найденного дефекта в соответствии с ГОСТ: краткий заголовок, шаги воспроизведения, ожидаемый результат, фактический результат. Используй сухой технический стиль.", "group": "Автообогащение", "description": "Текст-инструкция, который получает модель. Можно писать на русском, поддерживаются многострочные инструкции."},
     {"code": "auto_enrich_priorities", "name": "Только эти приоритеты", "type": "string", "default": "P0,P1", "group": "Автообогащение", "description": "Через запятую — какие дефекты улучшать. Например P0,P1 значит «только критичные и высокие»."}
   ],
   "hooks": [
