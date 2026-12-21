@@ -620,6 +620,16 @@ def localize_help_article_dict(data: dict[str, Any], lang: str) -> dict[str, Any
 # ── Release Notes (English translations by version) ──────────────────────────
 
 RELEASE_NOTES_EN: dict[str, dict[str, str]] = {
+    "0.16.7": {
+        "title": "Custom Domains markovagent.app / app.markovagent.app, macOS 27.3 Liquid Glass Landing & Unified 'AI Only' Terminology",
+        "excerpt": "Migrated to markovagent.app (landing), app.markovagent.app (web console), and api.markovagent.app (cloud API), redesigned the landing page in the native macOS 27.3 Liquid Glass aesthetic, and unified 'AI Only' mode naming.",
+        "body_md": (
+            "## What's new in v0.16.7\n\n"
+            "- **Custom domains `markovagent.app` & `markovagent.dev`** — the product landing page now lives at `https://markovagent.app` (with automatic redirects from `markovagent.dev`), the web console runs at `https://app.markovagent.app` (and `https://cloud.markovagent.app`), and the cloud API + `MarkovAgent.app` preset point to `https://api.markovagent.app`.\n"
+            "- **macOS 27.3 Liquid Glass landing page** — styled 1:1 with the native client's Figma Liquid Glass design language, including behind-glass aurora refraction, translucent glass panels, and an interactive multi-tab replica of `MarkovAgent.app`.\n"
+            "- **Unified 'AI Only' terminology** — standardized mode naming across web, macOS, and runner profiles (*Core Only* / *Compact AI* / *AI Only · 13 Roles*)."
+        ),
+    },
     "0.16.6": {
         "title": "Bilingual Product Landing Page on markov.artel-ai.dev & Unified Markov Brand Identity",
         "excerpt": "Launched the public bilingual product showcase featuring the 13-role AI pipeline, macOS hardware tiers, and 1-click MarkovAgent.app download, with clean standalone Markov 'M' branding across all interfaces.",

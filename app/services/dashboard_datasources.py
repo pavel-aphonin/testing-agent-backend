@@ -297,9 +297,9 @@ def _densify(rows, days: int) -> tuple[list[str], dict[str, float]]:
 # ── Russian fallbacks for raw codes (when reference row is missing) ──────────
 
 _MODE_FALLBACK_RU: dict[str, str] = {
-    "ai": "Только AI (LLM на каждом шаге)",
-    "hybrid": "Гибрид (PUCT + LLM-приоритеты)",
-    "mc": "Монте-Карло (без LLM)",
+    "ai": "Только AI",
+    "hybrid": "Гибридный",
+    "mc": "Быстрый обход",
 }
 
 _RUN_STATUS_FALLBACK_RU: dict[str, str] = {
