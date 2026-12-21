@@ -6,6 +6,7 @@
   GET  /api/help/sections           enum of sections (stable keys + ru labels)
 
   POST /api/help/feedback           submit a feedback ticket (any logged user)
+  POST /api/help/access-requests    request instructions from the public landing
   GET  /api/help/admin/feedback     admin inbox
   PATCH /api/help/admin/feedback/{id}   update status / notes / external_id
 """
@@ -13,11 +14,11 @@
 from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
-from typing import Annotated
+from typing import Annotated, Literal
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, EmailStr, Field
 from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -78,6 +79,13 @@ SECTION_LABELS: dict[str, tuple[str, str]] = {
     HelpArticleSection.API.value: ("API и интеграции", "🔌"),
     HelpArticleSection.TROUBLESHOOTING.value: ("Решение проблем", "🛟"),
 }
+
+
+class AccessRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    email: EmailStr = Field(max_length=254)
+    language: Literal["ru", "en"]
 
 
 class FeedbackSubmit(BaseModel):
@@ -239,6 +247,40 @@ async def get_article(
 
 
 # ── Feedback ─────────────────────────────────────────────────────────────────
+
+
+@router.post("/access-requests", status_code=202)
+async def request_access(
+    payload: AccessRequest,
+    session: Annotated[AsyncSession, Depends(get_async_session)],
+) -> dict[str, bool]:
+    """Queue a manual reply without granting access or exposing account status."""
+    # Serialize this small inbox check across serverless instances. Retrying a
+    # timed-out request should never create a second ticket for the same email.
+    await session.execute(select(func.pg_advisory_xact_lock(77421, 1)))
+    now = datetime.now(timezone.utc)
+    subject = "Запрос доступа с лендинга / Access request"
+    guest = select(FeedbackTicket.id).where(
+        FeedbackTicket.user_id.is_(None),
+        FeedbackTicket.subject == subject,
+    )
+    duplicate = await session.scalar(guest.where(
+        FeedbackTicket.created_at >= now - timedelta(days=1),
+        func.lower(FeedbackTicket.user_email) == payload.email.lower(),
+    ).limit(1))
+    if duplicate is None:
+        recent = guest.where(FeedbackTicket.created_at >= now - timedelta(minutes=1))
+        if await session.scalar(recent.offset(29).limit(1)) is not None:
+            raise HTTPException(status_code=429, detail="Please retry later", headers={"Retry-After": "60"})
+        session.add(FeedbackTicket(
+            user_email=payload.email,
+            kind=FeedbackKind.QUESTION.value,
+            subject=subject,
+            body=f"Инструкция для первого запуска. Язык ответа: {payload.language.upper()}.",
+            context={"source": "landing", "language": payload.language},
+        ))
+    await session.commit()
+    return {"accepted": True}
 
 
 @router.post("/feedback", response_model=FeedbackRead, status_code=201)
