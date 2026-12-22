@@ -23,6 +23,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.users import current_active_user, require_permission
 from app.config import settings
+from app.services import local_demo
 from app.db import get_async_session
 from app.models.device_config import DeviceConfig
 from app.models.run import Edge, Run, RunStatus, Screen
@@ -286,7 +287,12 @@ async def create_run_v2(
     await require_workspace_membership(session, user, payload.workspace_id)
 
     # Verify the app upload exists (local meta.json or Redis cache on serverless)
-    meta = await load_upload_meta(payload.app_file_id)
+    local = payload.app_file_id.startswith("local:")
+    if local:
+        meta = await local_demo.validate_build(session, payload, user)
+        await local_demo.expire(session, limit=5)
+    else:
+        meta = await load_upload_meta(payload.app_file_id)
     if meta is None:
         raise HTTPException(400, "Сборка приложения не найдена. Сначала загрузите файл сборки.")
 
@@ -295,6 +301,8 @@ async def create_run_v2(
         select(DeviceConfig).where(DeviceConfig.id == payload.device_config_id)
     )
     device_config = result.scalar_one_or_none()
+    if device_config is not None and local and device_config.platform != payload.local_platform:
+        raise HTTPException(422, "Local build platform mismatch")
     if device_config is None:
         raise HTTPException(400, "Конфигурация устройства не найдена")
     if not device_config.is_active:
@@ -306,7 +314,9 @@ async def create_run_v2(
     # If a model is chosen, it must exist and be active.
     from app.models.llm_model import LLMModel as _LLMModel
     resolved_model_id = payload.llm_model_id
-    if resolved_model_id is None:
+    if local:
+        resolved_model_id = None
+    elif resolved_model_id is None:
         from app.models.agent_settings import AgentSettings
         settings_row = (
             await session.execute(
@@ -355,6 +365,7 @@ async def create_run_v2(
         device_type=device_config.device_identifier,
         os_version=device_config.os_identifier,
         app_file_path=meta["app_relative_path"],
+        demo_sequence=0 if local else None,
         baseline_udid=clean_baseline_udid,
         save_baseline_name=clean_save_baseline,
         auth_scenario_id=payload.auth_scenario_id,
@@ -370,6 +381,8 @@ async def create_run_v2(
         pbt_enabled=payload.pbt_enabled,
         workspace_id=payload.workspace_id,
     )
+    if local:
+        await local_demo.reserve(session, user.id)
     session.add(run)
     await session.flush()
 
@@ -400,6 +413,14 @@ async def create_run_v2(
     await session.commit()
     await session.refresh(run)
     return run
+
+
+@router.get("/demo/quota")
+async def read_demo_quota(
+    user: Annotated[User, Depends(current_active_user)],
+    session: Annotated[AsyncSession, Depends(get_async_session)],
+):
+    return await local_demo.quota(session, user.id)
 
 
 @router.get("/{run_id}", response_model=RunRead)
@@ -482,6 +503,8 @@ async def get_edge_screenshot(
     rel_path = edge.screenshot_after_path if side == "after" else edge.screenshot_before_path
     if not rel_path:
         raise HTTPException(status_code=404, detail="Скриншот не был сохранён")
+    if run.demo_sequence is not None:
+        return await local_demo.preview_response(session, run.id, rel_path)
     if rel_path.startswith(("http://", "https://")):
         return RedirectResponse(url=rel_path, status_code=status.HTTP_307_TEMPORARY_REDIRECT)
     file_path = Path(settings.app_uploads_dir) / rel_path
@@ -532,6 +555,8 @@ async def _resolve_app_file(payload_app_file_id: str | None, source_run: Run) ->
         if meta is None:
             raise HTTPException(400, "Сборка приложения не найдена. Сначала загрузите файл сборки.")
         return meta["app_relative_path"]
+    if source_run.demo_sequence is not None:
+        raise HTTPException(422, "Choose the local build again")
     return source_run.app_file_path
 
 
@@ -797,6 +822,8 @@ async def get_screen_screenshot(
     if screen is None or not screen.screenshot_path:
         raise HTTPException(status_code=404, detail="Скриншот не найден")
 
+    if run.demo_sequence is not None:
+        return await local_demo.preview_response(session, run.id, screen.screenshot_path)
     if screen.screenshot_path.startswith(("http://", "https://")):
         return RedirectResponse(
             url=screen.screenshot_path,

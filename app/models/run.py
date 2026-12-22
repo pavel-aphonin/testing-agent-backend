@@ -89,6 +89,7 @@ class Run(Base):
     error_message: Mapped[str | None] = mapped_column(Text, nullable=True)
 
     # Stats summary (denormalized for fast list queries)
+    demo_sequence: Mapped[int | None] = mapped_column(Integer, nullable=True)
     stats_json: Mapped[dict | None] = mapped_column(JSON, nullable=True)
 
     # Simulator auto-provisioning (V2 flow). Nullable because the legacy

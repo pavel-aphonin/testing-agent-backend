@@ -251,7 +251,8 @@ async def seed_initial_admin() -> None:
                 "true",
                 "yes",
             )
-            if (settings.is_serverless and total_users == 1) or force_sync:
+            # Applying a schema migration must never reset an existing password.
+            if force_sync:
                 verified, updated_hash = user_manager.password_helper.verify_and_update(
                     settings.initial_admin_password,
                     existing_admin.hashed_password,

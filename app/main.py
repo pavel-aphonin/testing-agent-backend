@@ -121,7 +121,7 @@ init_sentry(
 
 logger = logging.getLogger(__name__)
 
-_EXPECTED_ALEMBIC_HEAD = "20261218_runner_nodes"
+_EXPECTED_ALEMBIC_HEAD = "20261222_demo_quota"
 _db_init_lock = asyncio.Lock()
 _db_status: dict[str, str] = {"state": "starting", "detail": ""}
 

@@ -17,7 +17,8 @@ from fastapi_users.db import SQLAlchemyUserDatabase
 from pydantic import BaseModel
 
 from app.config import settings
-from app.db import async_session_maker
+from app.db import get_async_session
+from sqlalchemy.ext.asyncio import AsyncSession
 from app.models.user import User
 
 # --- Transport + strategy ----------------------------------------------------
@@ -42,9 +43,12 @@ auth_backend = AuthenticationBackend(
 # --- User database + manager -------------------------------------------------
 
 
-async def get_user_db() -> AsyncGenerator[SQLAlchemyUserDatabase, None]:
-    async with async_session_maker() as session:
-        yield SQLAlchemyUserDatabase(session, User)
+async def get_user_db(
+    session: Annotated[AsyncSession, Depends(get_async_session)],
+) -> AsyncGenerator[SQLAlchemyUserDatabase, None]:
+    # Reuse the request session. Holding a second connection for the JWT lookup
+    # starves the pool when many authenticated requests arrive together.
+    yield SQLAlchemyUserDatabase(session, User)
 
 
 class UserManager(UUIDIDMixin, BaseUserManager[User, uuid.UUID]):

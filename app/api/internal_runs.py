@@ -15,6 +15,7 @@ import json
 import logging
 import os
 import re
+import secrets
 import stat
 import time
 import zipfile
@@ -27,7 +28,8 @@ from uuid import UUID
 import httpx
 from fastapi import APIRouter, Depends, Header, HTTPException, Request, status
 from fastapi.responses import FileResponse, StreamingResponse
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
+from app.services import local_demo
 from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -118,11 +120,14 @@ async def require_worker_auth(
                 )
             ).scalar_one_or_none()
             if node is not None:
-                node.last_heartbeat_at = datetime.now(timezone.utc)
+                now = datetime.now(timezone.utc)
+                if (node.status == "busy" and node.last_heartbeat_at
+                        and (now - node.last_heartbeat_at).total_seconds() < 25):
+                    return AuthenticatedWorker(node=node, workspace_id=node.workspace_id)
+                node.last_heartbeat_at = now
                 if node.status == "offline":
                     node.status = "busy" if node.current_run_id else "online"
                 await session.commit()
-                await session.refresh(node)
                 await _touch_redis_worker_heartbeat()
                 return AuthenticatedWorker(
                     node=node, workspace_id=node.workspace_id
@@ -454,6 +459,16 @@ async def claim_next_pending_run(
 
     if auth.node is not None and auth.workspace_id is not None:
         stmt = stmt.where(Run.workspace_id == auth.workspace_id)
+
+    # A build reference exists only on the Mac that selected it.
+    eligible = Run.demo_sequence.is_(None)
+    if auth.node and auth.workspace_id and payload and payload.get("local_demo_v1") is True:
+        eligible = eligible | (Run.demo_sequence.is_not(None)
+                               & Run.app_file_path.startswith(f"local:{auth.node.id}:")
+                               & (Run.user_id == auth.node.created_by_id))
+    if payload and payload.get("local_demo_only") is True:
+        eligible = eligible & Run.demo_sequence.is_not(None)
+    stmt = stmt.where(eligible)
 
     raw_supported_modes = payload.get("supported_modes") if payload else None
     if isinstance(raw_supported_modes, list) and raw_supported_modes:
@@ -815,10 +830,69 @@ async def post_run_event(
     session: Annotated[AsyncSession, Depends(get_async_session)],
 ) -> dict:
     """Worker posts one event from the live exploration."""
-    result = await session.execute(select(Run).where(Run.id == run_id))
-    run = result.scalar_one_or_none()
-    if run is None:
-        raise HTTPException(status_code=404, detail="Run not found")
+    return await _accept_events(run_id, [event], None, auth, session)
+
+
+@router.get("/expire-demos", include_in_schema=False)
+async def expire_demos(request: Request, session: Annotated[AsyncSession, Depends(get_async_session)]):
+    secret = os.getenv("CRON_SECRET")
+    if not secret or not secrets.compare_digest(
+        request.headers.get("authorization", "").encode(), ("Bearer " + secret).encode()
+    ):
+        raise HTTPException(403, "Scheduler authorization required")
+    count = await local_demo.expire(session)
+    await session.commit()
+    return {"deleted": count}
+
+
+class DemoBatch(BaseModel):
+    sequence: int = Field(ge=1)
+    events: list[RunEventIn] = Field(min_length=1, max_length=20)
+
+
+@router.post("/{run_id}/events", status_code=202)
+async def post_demo_events(
+    run_id: UUID, batch: DemoBatch,
+    auth: Annotated[AuthenticatedWorker, Depends(require_worker_auth)],
+    session: Annotated[AsyncSession, Depends(get_async_session)],
+) -> dict:
+    return await _accept_events(run_id, batch.events, batch.sequence, auth, session)
+
+
+async def _accept_events(run_id, events, sequence, auth, session):
+    run = await session.scalar(select(Run).where(Run.id == run_id).with_for_update())
+    if not run or (auth.workspace_id and auth.workspace_id != run.workspace_id):
+        raise HTTPException(404, "Run not found")
+    if run.demo_sequence is not None:
+        if (not auth.node or not auth.workspace_id or not run.app_file_path
+                or not run.app_file_path.startswith(f"local:{auth.node.id}:")
+                or run.user_id != auth.node.created_by_id or sequence is None):
+            raise HTTPException(403, "Local runner required")
+        if sequence <= run.demo_sequence:
+            return {"accepted": True, "duplicate": True}
+        if sequence != run.demo_sequence + 1 or auth.node.current_run_id != run.id:
+            raise HTTPException(409, "Unexpected demo batch")
+        run.demo_sequence = sequence
+    elif sequence is not None:
+        raise HTTPException(422, "Local demo required")
+    messages = []
+    for event in events:
+        if run.demo_sequence is not None:
+            if event.screenshot_path or (event.new_status and event.new_status not in
+                                         {"running", "completed", "failed", "cancelled"}):
+                raise HTTPException(422, "Invalid local event")
+        messages.append(await _apply_event(run, event, auth, session))
+    await session.commit()
+    for message in messages:
+        await _safe_publish_run_event(str(run_id), message)
+    return {"accepted": True}
+
+
+async def _apply_event(run, event, auth, session):
+    async def persist(run_id, filename, encoded):
+        if run.demo_sequence is not None:
+            return await local_demo.store_preview(session, run_id, encoded)
+        return await _persist_screenshot_b64(run_id, filename, encoded)
 
     terminal = {
         RunStatus.COMPLETED.value,
@@ -858,7 +932,7 @@ async def post_run_event(
         screen = existing.scalar_one_or_none()
         saved_screenshot_path = event.screenshot_path
         if event.screenshot_b64 and not saved_screenshot_path:
-            saved_screenshot_path = await _persist_screenshot_b64(
+            saved_screenshot_path = await persist(
                 run.id,
                 f"{event.screen_id_hash}.png",
                 event.screenshot_b64,
@@ -901,13 +975,13 @@ async def post_run_event(
         before_path: str | None = None
         after_path: str | None = None
         if event.screenshot_before_b64:
-            before_path = await _persist_screenshot_b64(
+            before_path = await persist(
                 run.id,
                 f"step{event.step_idx}-before.png",
                 event.screenshot_before_b64,
             )
         if event.screenshot_after_b64:
-            after_path = await _persist_screenshot_b64(
+            after_path = await persist(
                 run.id,
                 f"step{event.step_idx}-after.png",
                 event.screenshot_after_b64,
@@ -946,40 +1020,33 @@ async def post_run_event(
             .values(current_run_id=None, status="online")
         )
 
-    await session.commit()
-
-    await _safe_publish_run_event(
-        str(run.id),
-        {
-            "type": event.type,
-            "step_idx": event.step_idx,
-            "timestamp": timestamp.isoformat(),
-            "new_status": (
-                RunStatus.FAILED.value
-                if event.type == "error" and not event.new_status
-                else event.new_status
-            ),
-            "screen_id_hash": event.screen_id_hash,
-            "screen_name": event.screen_name,
-            "is_new": event.is_new,
-            "source_screen_hash": event.source_screen_hash,
-            "target_screen_hash": event.target_screen_hash,
-            "action_type": event.action_type,
-            "action_details": event.action_details,
-            "success": event.success,
-            "message": event.message,
-            "stats": event.stats,
-            "inner_step": event.inner_step,
-            "action": event.action,
-            "element_label": event.element_label,
-            "value_source": event.value_source,
-            "reasoning": event.reasoning,
-            "node_id": event.node_id,
-            "scenario_id": event.scenario_id,
-        },
-    )
-
-    return {"accepted": True}
+    return {
+        "type": event.type,
+        "step_idx": event.step_idx,
+        "timestamp": timestamp.isoformat(),
+        "new_status": (
+            RunStatus.FAILED.value
+            if event.type == "error" and not event.new_status
+            else event.new_status
+        ),
+        "screen_id_hash": event.screen_id_hash,
+        "screen_name": event.screen_name,
+        "is_new": event.is_new,
+        "source_screen_hash": event.source_screen_hash,
+        "target_screen_hash": event.target_screen_hash,
+        "action_type": event.action_type,
+        "action_details": event.action_details,
+        "success": event.success,
+        "message": event.message,
+        "stats": event.stats,
+        "inner_step": event.inner_step,
+        "action": event.action,
+        "element_label": event.element_label,
+        "value_source": event.value_source,
+        "reasoning": event.reasoning,
+        "node_id": event.node_id,
+        "scenario_id": event.scenario_id,
+    }
 
 
 def _zip_app_directory_sync(app_dir: Path, target_zip: Path) -> Path:
@@ -1058,6 +1125,8 @@ async def download_run_app_archive(
             detail="Run has no uploaded app archive",
         )
 
+    if run.demo_sequence is not None:
+        raise HTTPException(404, "Local build stays on device")
     app_rel = run.app_file_path.strip()
     uploads_root = Path(settings.app_uploads_dir).resolve()
 

@@ -30,6 +30,8 @@ class RunCreateV2(BaseModel):
     title: str | None = Field(default=None, max_length=200)
     # Reference to the uploaded .app.zip / .ipa / .apk (from POST /api/uploads/app)
     app_file_id: str = Field(..., min_length=1, max_length=200)
+    local_bundle_id: str | None = Field(None, pattern=r"^[a-zA-Z0-9_.-]{1,200}$")
+    local_platform: str | None = Field(None, pattern="^(ios|android)$")
     # Device config ID from the admin-curated list (GET /api/devices)
     device_config_id: UUID
     mode: str = Field(default=RunMode.AI.value)
