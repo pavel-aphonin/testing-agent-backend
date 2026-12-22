@@ -7,18 +7,19 @@
 
   POST /api/help/feedback           submit a feedback ticket (any logged user)
   POST /api/help/access-requests    request instructions from the public landing
+  GET  /api/help/admin/access-requests/stats    new tickets by promo link
   GET  /api/help/admin/feedback     admin inbox
   PATCH /api/help/admin/feedback/{id}   update status / notes / external_id
 """
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, time, timedelta, timezone
 from typing import Annotated, Literal
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
-from pydantic import BaseModel, ConfigDict, EmailStr, Field
+from pydantic import BaseModel, ConfigDict, EmailStr, Field, model_validator
 from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -81,11 +82,39 @@ SECTION_LABELS: dict[str, tuple[str, str]] = {
 }
 
 
+ACCESS_SUBJECT = "Запрос доступа с лендинга / Access request"
+
+
+class PromoAttribution(BaseModel):
+    """Only accept the public link fields. Never store a raw landing URL."""
+
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    utm_source: str = Field(pattern=r"^[a-z0-9][a-z0-9_-]{0,47}$")
+    utm_medium: Literal["social", "qr"]
+    utm_campaign: Literal["markov_vertical"]
+    utm_content: Literal["ru-a", "ru-b", "en-a", "en-b", "ru-qr", "en-qr"]
+
+    @model_validator(mode="after")
+    def check_channel(self) -> "PromoAttribution":
+        qr = self.utm_medium == "qr"
+        if qr != (self.utm_source == "qr") or qr != self.utm_content.endswith("-qr"):
+            raise ValueError("Shared QR links cannot identify an A/B variant")
+        return self
+
+
+class PromoCount(BaseModel):
+    source: str
+    content: str
+    requests: int
+
+
 class AccessRequest(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
 
     email: EmailStr = Field(max_length=254)
     language: Literal["ru", "en"]
+    attribution: PromoAttribution | None = None
 
 
 class FeedbackSubmit(BaseModel):
@@ -259,10 +288,9 @@ async def request_access(
     # timed-out request should never create a second ticket for the same email.
     await session.execute(select(func.pg_advisory_xact_lock(77421, 1)))
     now = datetime.now(timezone.utc)
-    subject = "Запрос доступа с лендинга / Access request"
     guest = select(FeedbackTicket.id).where(
         FeedbackTicket.user_id.is_(None),
-        FeedbackTicket.subject == subject,
+        FeedbackTicket.subject == ACCESS_SUBJECT,
     )
     duplicate = await session.scalar(guest.where(
         FeedbackTicket.created_at >= now - timedelta(days=1),
@@ -272,15 +300,52 @@ async def request_access(
         recent = guest.where(FeedbackTicket.created_at >= now - timedelta(minutes=1))
         if await session.scalar(recent.offset(29).limit(1)) is not None:
             raise HTTPException(status_code=429, detail="Please retry later", headers={"Retry-After": "60"})
+        # Preserve the original source on retries, even across variants or languages.
+        context = {"source": "landing", "language": payload.language}
+        if payload.attribution is not None:
+            context.update(payload.attribution.model_dump())
         session.add(FeedbackTicket(
             user_email=payload.email,
             kind=FeedbackKind.QUESTION.value,
-            subject=subject,
+            subject=ACCESS_SUBJECT,
             body=f"Инструкция для первого запуска. Язык ответа: {payload.language.upper()}.",
-            context={"source": "landing", "language": payload.language},
+            context=context,
         ))
     await session.commit()
     return {"accepted": True}
+
+
+@router.get("/admin/access-requests/stats", response_model=list[PromoCount])
+async def promo_stats(
+    _admin: Annotated[User, Depends(require_permission("users.view"))],
+    session: Annotated[AsyncSession, Depends(get_async_session)],
+    start: date,
+    end: date,
+) -> list[PromoCount]:
+    """Count created requests, regardless of ticket status, over inclusive UTC dates."""
+    if not 0 <= (end - start).days < 366 or end == date.max:
+        raise HTTPException(422, "Select 1 to 366 calendar days")
+    source = FeedbackTicket.context["utm_source"].astext
+    content = FeedbackTicket.context["utm_content"].astext
+    query = (
+        select(source, content, func.count())
+        .where(
+            FeedbackTicket.user_id.is_(None),
+            FeedbackTicket.subject == ACCESS_SUBJECT,
+            FeedbackTicket.context["source"].astext == "landing",
+            FeedbackTicket.context["utm_campaign"].astext == "markov_vertical",
+            source.is_not(None),
+            content.is_not(None),
+            FeedbackTicket.created_at >= datetime.combine(start, time.min, tzinfo=timezone.utc),
+            FeedbackTicket.created_at < datetime.combine(end + timedelta(days=1), time.min, tzinfo=timezone.utc),
+        )
+        .group_by(source, content)
+        .order_by(source, content)
+    )
+    return [
+        PromoCount(source=platform, content=creative, requests=count)
+        for platform, creative, count in await session.execute(query)
+    ]
 
 
 @router.post("/feedback", response_model=FeedbackRead, status_code=201)
