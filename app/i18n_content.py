@@ -523,7 +523,7 @@ HELP_ARTICLES_EN: dict[str, dict[str, str]] = {
         "title": "Installing extensions from the App Store",
         "excerpt": "Browse the extension catalog, install into a workspace, and configure integrations.",
         "body_md": (
-            "The **App Store** lets workspace owners and moderators install integrations (such as Jira or AlfaGen) and custom tools.\n\n"
+            "The **App Store** lets workspace owners and moderators install integrations (such as Jira or GenAI) and custom tools.\n\n"
             "How to install:\n\n"
             "1. Open **App Store** in the sidebar.\n"
             "2. Search by keyword or filter by category.\n"
@@ -620,6 +620,17 @@ def localize_help_article_dict(data: dict[str, Any], lang: str) -> dict[str, Any
 # ── Release Notes (English translations by version) ──────────────────────────
 
 RELEASE_NOTES_EN: dict[str, dict[str, str]] = {
+    "0.16.12": {
+        "title": "Core & 'AI Only' (11 Models + 2 Algorithmic Roles) Speedup, Native Metal Multi-Model Router & Warm Android Pipeline",
+        "excerpt": "Accelerated iOS & Android execution, mapped all 13 local 'AI Only' roles 1-to-1 across 11 unique Western models (8 Metal GGUF + 3 MPS Perception) and 2 algorithmic modules, and resolved 17 input, screenshot, and settle regressions.",
+        "body_md": (
+            "## What's new in v0.16.12\n\n"
+            "- **13 roles (11 unique models + 2 algorithmic roles, strictly 1-to-1) on Apple Silicon** — `MarkovAgent.app` automatically supervises `llama-server --models-preset` (`-fa on --cache-reuse 256`, 8 GGUF role models on `:8080`) alongside the Apple MPS perception service (`:8090`, DeBERTa v3 + SigLIP 2 + OmniParser v2) and 2 algorithmic modules over the in-process `memory://` bus.\n"
+            "- **Batched `SafetyGuard` (24→1 call/screen) & persistent HTTP keep-alive pool** — eliminated background safety queue contention against `PLANNER`, added cross-screen semantic safety caching, and fast-pathed `DYNAMIC_PERCEIVER` and `GROUNDING_VERIFIER`.\n"
+            "- **2.6× faster iOS AXe & `ScenarioRunner` on complex apps** — reused settled native AX snapshots, routed `describe-ui --point` over persistent `AxeServe` (`~50 ms` vs `830 ms`), eliminated false-positive WebView scans on native screens with background `ScrollArea` containers, and fixed double-typing and `screenshot_max_dim` overrides.\n"
+            "- **Faster Android pipeline** — low-latency `UiAutomator2` settings, raw XML `page_source` deduplication cache, and opt-in warm Appium session pooling."
+        ),
+    },
     "0.16.7": {
         "title": "Custom Domains markovagent.app / app.markovagent.app, macOS 27.3 Liquid Glass Landing & Unified 'AI Only' Terminology",
         "excerpt": "Migrated to markovagent.app (landing), app.markovagent.app (web console), and api.markovagent.app (cloud API), redesigned the landing page in the native macOS 27.3 Liquid Glass aesthetic, and unified 'AI Only' mode naming.",
@@ -636,7 +647,7 @@ RELEASE_NOTES_EN: dict[str, dict[str, str]] = {
         "body_md": (
             "## What's new in v0.16.6\n\n"
             "- **Product landing page (`/` & `/welcome`)** — responsive bilingual (RU / EN) Light & Dark showcase highlighting autonomous state-graph exploration, the 13-role Western AI pipeline, tiered `MarkovAgent.app` profiles for Apple Silicon Macs, and Cloud vs Air-Gapped On-Premise deployment.\n"
-            "- **Clean standalone Markov brand mark** — removed third-party bank emblems across UI components and built-in extension packages while preserving the signature color palette."
+            "- **Clean standalone Markov brand mark** — consistent product branding across the interface and built-in extensions while preserving the signature color palette."
         ),
     },
     "0.16.5": {
@@ -712,7 +723,7 @@ RELEASE_NOTES_EN: dict[str, dict[str, str]] = {
         "body_md": (
             "## What's new in v0.15.2\n\n"
             "- **Clean single-line run context without duplication** — app name, device & OS, mode, and run duration now sit in one clear header line instead of repeating across a separate metadata table.\n"
-            "- **Human-readable device and application names** — raw emulator image IDs and package names (`pixel_10_pro`, `system-images;android-36...`, `com.android.settings`) automatically display as **Pixel 10 Pro, Android 16**, **Android Settings**, and **AWeassist**, with technical IDs tucked into tooltips.\n"
+            "- **Human-readable device and application names** — raw emulator image IDs and package names (`pixel_10_pro`, `system-images;android-36...`, `com.android.settings`) automatically display as **Pixel 10 Pro, Android 16**, **Android Settings**, and **ShopDemo**, with technical IDs tucked into tooltips.\n"
             "- **Jargon-free tabs and mode descriptions** — technical terms have been replaced with clear product wording (*Screen Map*, *Screens & Steps*, *Download diagram*, *Hybrid*, *Fast traversal*)."
         ),
     },
@@ -929,12 +940,12 @@ RELEASE_NOTES_EN: dict[str, dict[str, str]] = {
         ),
     },
     "0.3.0": {
-        "title": "Extension App Store, Jira & AlfaGen Integrations, and Help Portal",
-        "excerpt": "Workspace extension catalog with moderation workflow, Jira defect export, AlfaGen RAG client, installation audit log, and Help Center.",
+        "title": "Extension App Store, Jira & GenAI Integrations, and Help Portal",
+        "excerpt": "Workspace extension catalog with moderation workflow, Jira defect export, GenAI RAG client, installation audit log, and Help Center.",
         "body_md": (
             "## What's new in v0.3.0\n\n"
             "- **Extension App Store** — browse featured and categorized extensions and install them per workspace with admin moderation.\n"
-            "- **Jira & AlfaGen integrations** — push detected defects to Jira and query enterprise LLMs with RAG documents.\n"
+            "- **Jira & GenAI integrations** — push detected defects to Jira and query enterprise LLMs with RAG documents.\n"
             "- **Installation audit log & Help Center** — full history of workspace extension changes plus searchable documentation and support tickets."
         ),
     },
