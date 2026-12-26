@@ -287,26 +287,67 @@ async def create_run_v2(
     await require_workspace_membership(session, user, payload.workspace_id)
 
     # Verify the app upload exists (local meta.json or Redis cache on serverless)
-    local = payload.app_file_id.startswith("local:")
-    if local:
-        meta = await local_demo.validate_build(session, payload, user)
-        await local_demo.expire(session, limit=5)
-    else:
-        meta = await load_upload_meta(payload.app_file_id)
-    if meta is None:
-        raise HTTPException(400, "Сборка приложения не найдена. Сначала загрузите файл сборки.")
-
-    # Verify the device config exists and is active
+    # Verify the device config exists, is active, and user is allowed to use it
     result = await session.execute(
         select(DeviceConfig).where(DeviceConfig.id == payload.device_config_id)
     )
     device_config = result.scalar_one_or_none()
-    if device_config is not None and local and device_config.platform != payload.local_platform:
-        raise HTTPException(422, "Local build platform mismatch")
     if device_config is None:
         raise HTTPException(400, "Конфигурация устройства не найдена")
     if not device_config.is_active:
         raise HTTPException(400, "Выбранная конфигурация устройства отключена")
+
+    from app.api.devices import ensure_user_can_use_device
+    await ensure_user_can_use_device(session, user, device_config)
+
+    install_mode = payload.install_mode or "side_by_side"
+    raw_file_id = (payload.app_file_id or "").strip()
+    local = raw_file_id.startswith("local:")
+
+    resolved_bundle_id: str
+    resolved_platform: str
+    resolved_app_rel_path: str | None
+
+    if install_mode == "use_installed":
+        clean_installed = (payload.installed_bundle_id or "").strip()
+        if not clean_installed:
+            raise HTTPException(
+                400,
+                "Выберите уже установленную сборку приложения на этом устройстве или загрузите новую сборку.",
+            )
+        resolved_bundle_id = clean_installed
+        resolved_platform = device_config.platform
+        resolved_app_rel_path = None
+    else:
+        if not raw_file_id:
+            raise HTTPException(
+                400,
+                "Сборка приложения не выбрана. Загрузите файл сборки или выберите уже установленное приложение.",
+            )
+        if local:
+            meta = await local_demo.validate_build(session, payload, user)
+            await local_demo.expire(session, limit=5)
+        else:
+            meta = await load_upload_meta(raw_file_id)
+        if meta is None:
+            raise HTTPException(
+                400,
+                "Сборка приложения не найдена. Сначала загрузите файл сборки.",
+            )
+        if device_config.platform != meta["platform"]:
+            raise HTTPException(
+                422,
+                f"Платформа сборки ({meta['platform']}) не совпадает с платформой устройства ({device_config.platform}).",
+            )
+        if local and device_config.platform != payload.local_platform:
+            raise HTTPException(422, "Local build platform mismatch")
+        resolved_bundle_id = (
+            (payload.installed_bundle_id or "").strip()
+            if install_mode == "replace" and (payload.installed_bundle_id or "").strip()
+            else meta["bundle_id"]
+        )
+        resolved_platform = meta["platform"]
+        resolved_app_rel_path = meta["app_relative_path"]
 
     # PER-106 #5: resolve the LLM model for this run.
     # Priority: explicit payload.llm_model_id → user's AgentSettings
@@ -346,15 +387,13 @@ async def create_run_v2(
         if sid_s not in merged_scenario_ids:
             merged_scenario_ids.append(sid_s)
 
-    clean_baseline_udid = (payload.baseline_udid or "").strip() or None
-    clean_save_baseline = (payload.save_baseline_name or "").strip() or None
-
     run = Run(
         user_id=user.id,
         title=(payload.title or "").strip() or None,
-        bundle_id=meta["bundle_id"],
-        device_id="__PENDING__",  # populated by worker after sim creation
-        platform=meta["platform"],
+        bundle_id=resolved_bundle_id,
+        device_id=device_config.target_udid or "__PENDING__",
+        device_config_id=device_config.id,
+        platform=resolved_platform,
         mode=payload.mode,
         llm_model_id=resolved_model_id,
         max_steps=payload.max_steps,
@@ -364,10 +403,10 @@ async def create_run_v2(
         status=RunStatus.PENDING.value,
         device_type=device_config.device_identifier,
         os_version=device_config.os_identifier,
-        app_file_path=meta["app_relative_path"],
+        app_file_path=resolved_app_rel_path,
+        install_mode=install_mode,
+        reset_app_data=bool(payload.reset_app_data),
         demo_sequence=0 if local else None,
-        baseline_udid=clean_baseline_udid,
-        save_baseline_name=clean_save_baseline,
         auth_scenario_id=payload.auth_scenario_id,
         # Empty list = free exploration only. Non-empty = run scenarios first.
         scenario_ids=merged_scenario_ids or None,
@@ -578,16 +617,20 @@ async def _resolve_device_config(
         if not dc.is_active:
             raise HTTPException(400, "Выбранная конфигурация устройства отключена")
         return dc
-    # Reuse source run's identifiers — there's no FK from Run to
-    # DeviceConfig, so we look it up by the (device_identifier,
-    # os_identifier) pair.
+    if getattr(source_run, "device_config_id", None) is not None:
+        dc = await session.get(DeviceConfig, source_run.device_config_id)
+        if dc is not None and dc.is_active:
+            return dc
     if source_run.device_type and source_run.os_version:
         dc = (
             await session.execute(
-                select(DeviceConfig).where(
+                select(DeviceConfig)
+                .where(
                     DeviceConfig.device_identifier == source_run.device_type,
                     DeviceConfig.os_identifier == source_run.os_version,
+                    DeviceConfig.is_active.is_(True),
                 )
+                .limit(1)
             )
         ).scalar_one_or_none()
         return dc
@@ -628,17 +671,16 @@ async def replay_path(
         )
 
     app_path = await _resolve_app_file(payload.app_file_id, src)
-    if app_path is None:
-        raise HTTPException(400, "У исходного запуска отсутствует сборка приложения — укажите новую сборку")
     dc = await _resolve_device_config(session, payload.device_config_id, src)
     if dc is None:
         raise HTTPException(
             400,
             "Не удалось определить конфигурацию устройства — выберите устройство явно.",
         )
-    # Worker resolves bundle_id from the meta.json of the upload, but
-    # for legacy compat we keep the source run's bundle_id around.
+    from app.api.devices import ensure_user_can_use_device
+    await ensure_user_can_use_device(session, user, dc)
     bundle_id = src.bundle_id
+    rep_install_mode = "use_installed" if app_path is None else ("side_by_side" if payload.app_file_id else "replace")
     if payload.app_file_id:
         meta = await load_upload_meta(payload.app_file_id) or {}
         bundle_id = meta.get("bundle_id") or bundle_id
@@ -647,7 +689,8 @@ async def replay_path(
         user_id=user.id,
         title=f"Повтор запуска {str(src.id)[:8]}",
         bundle_id=bundle_id,
-        device_id="__PENDING__",
+        device_id=dc.target_udid or "__PENDING__",
+        device_config_id=dc.id,
         platform=src.platform,
         mode=payload.mode or src.mode,
         max_steps=src.max_steps if payload.continue_after_replay else 0,
@@ -657,6 +700,8 @@ async def replay_path(
         device_type=dc.device_identifier,
         os_version=dc.os_identifier,
         app_file_path=app_path,
+        install_mode=rep_install_mode,
+        reset_app_data=bool(payload.reset_app_data),
         workspace_id=src.workspace_id,
         test_data_ids=src.test_data_ids,
         replay_of=src.id,
@@ -702,15 +747,16 @@ async def start_from_screen(
         )
 
     app_path = await _resolve_app_file(payload.app_file_id, src)
-    if app_path is None:
-        raise HTTPException(400, "У исходного запуска отсутствует сборка приложения — укажите новую сборку")
     dc = await _resolve_device_config(session, payload.device_config_id, src)
     if dc is None:
         raise HTTPException(
             400,
             "Не удалось определить конфигурацию устройства — выберите устройство явно.",
         )
+    from app.api.devices import ensure_user_can_use_device
+    await ensure_user_can_use_device(session, user, dc)
     bundle_id = src.bundle_id
+    rep_install_mode = "use_installed" if app_path is None else ("side_by_side" if payload.app_file_id else "replace")
     if payload.app_file_id:
         meta = await load_upload_meta(payload.app_file_id) or {}
         bundle_id = meta.get("bundle_id") or bundle_id
@@ -719,7 +765,8 @@ async def start_from_screen(
         user_id=user.id,
         title=f"С экрана {payload.target_screen_hash[:8]}",
         bundle_id=bundle_id,
-        device_id="__PENDING__",
+        device_id=dc.target_udid or "__PENDING__",
+        device_config_id=dc.id,
         platform=src.platform,
         mode=payload.mode or src.mode,
         max_steps=payload.max_steps,
@@ -729,6 +776,8 @@ async def start_from_screen(
         device_type=dc.device_identifier,
         os_version=dc.os_identifier,
         app_file_path=app_path,
+        install_mode=rep_install_mode,
+        reset_app_data=bool(payload.reset_app_data),
         workspace_id=src.workspace_id,
         test_data_ids=src.test_data_ids,
         replay_of=src.id,

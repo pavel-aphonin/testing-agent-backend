@@ -49,7 +49,6 @@ from app.api import custom_dictionaries as custom_dicts_api
 from app.api import notification_types as notif_types_api
 from app.api import reference as reference_api
 from app.api import apps as apps_api
-from app.api import baseline_snapshots as baseline_snapshots_api
 from app.api import branding as branding_api
 from app.api import dashboards as dashboards_api
 from app.api import help as help_api
@@ -65,7 +64,6 @@ from app.models import (  # noqa: F401  registers all tables on Base.metadata
     AppReview,
     Attribute,
     AttributeValue,
-    BaselineSnapshot,
     CustomDictionary,
     CustomDictionaryItem,
     CustomDictionaryPermission,
@@ -121,7 +119,7 @@ init_sentry(
 
 logger = logging.getLogger(__name__)
 
-_EXPECTED_ALEMBIC_HEAD = "20261222_demo_quota"
+_EXPECTED_ALEMBIC_HEAD = "20261226_device_targets"
 _db_init_lock = asyncio.Lock()
 _db_status: dict[str, str] = {"state": "starting", "detail": ""}
 
@@ -138,7 +136,7 @@ def _resolve_app_version() -> str:
                 return v
     except Exception:
         pass
-    return "0.16.12"
+    return "0.17.0"
 
 
 APP_VERSION = _resolve_app_version()
@@ -643,8 +641,6 @@ app.include_router(
 
 # --- Application API ---------------------------------------------------------
 app.include_router(runs_api.router)
-app.include_router(baseline_snapshots_api.public_router)
-app.include_router(baseline_snapshots_api.internal_router)
 app.include_router(app_uploads_api.router)
 app.include_router(devices_api.public_router)
 app.include_router(devices_api.admin_router)

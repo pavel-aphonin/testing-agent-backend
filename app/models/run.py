@@ -92,26 +92,22 @@ class Run(Base):
     demo_sequence: Mapped[int | None] = mapped_column(Integer, nullable=True)
     stats_json: Mapped[dict | None] = mapped_column(JSON, nullable=True)
 
-    # Simulator auto-provisioning (V2 flow). Nullable because the legacy
-    # flow (V1) sends a pre-existing device_id and doesn't need these.
+    # Selected persistent device/emulator from dictionary + build installation options
+    device_config_id: Mapped[UUID | None] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("device_configs.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+    )
     device_type: Mapped[str | None] = mapped_column(String(200), nullable=True)
     os_version: Mapped[str | None] = mapped_column(String(200), nullable=True)
     app_file_path: Mapped[str | None] = mapped_column(Text, nullable=True)
-
-    # PER-162: clone-from-baseline simulator. When set, the worker
-    # uses ``simctl clone`` from this UDID instead of ``simctl create
-    # + install``. The baseline is a pre-configured iOS simulator
-    # (manually: logged into the app, dismissed onboarding, granted
-    # permissions) — clone starts in the authorised zone, so
-    # post-login scenarios don't have to replay login on every run
-    # and don't trigger anti-fraud bans on repeated failed attempts.
-    # Mutually exclusive with ``device_type``/``os_version`` —
-    # operator picks one path per run.
-    baseline_udid: Mapped[str | None] = mapped_column(
-        String(64), nullable=True,
+    # "use_installed" | "side_by_side" | "replace"
+    install_mode: Mapped[str] = mapped_column(
+        String(30), default="side_by_side", server_default="side_by_side", nullable=False
     )
-    save_baseline_name: Mapped[str | None] = mapped_column(
-        String(200), nullable=True,
+    reset_app_data: Mapped[bool] = mapped_column(
+        Boolean, default=False, server_default="false", nullable=False
     )
     auth_scenario_id: Mapped[UUID | None] = mapped_column(
         PG_UUID(as_uuid=True),

@@ -41,6 +41,8 @@ from app.models.runner_node import RunnerNode
 from app.models.user import User
 from app.redis_bus import get_redis, publish_run_event
 from app.schemas.run import (
+    DiscoveredDeviceItem,
+    InstalledAppBuild,
     SimulatorConfigReport,
     SimulatorDeviceType,
     SimulatorRuntime,
@@ -245,6 +247,7 @@ def _coerce_simulator_report(
     except Exception:
         runtimes: list[SimulatorRuntime] = []
         device_types: list[SimulatorDeviceType] = []
+        discovered_devices: list[DiscoveredDeviceItem] = []
         for item in raw.get("runtimes") or []:
             if isinstance(item, dict) and item.get("name") and item.get("identifier"):
                 runtimes.append(
@@ -263,7 +266,153 @@ def _coerce_simulator_report(
                         platform=str(item.get("platform") or "ios").lower(),
                     )
                 )
-        return SimulatorConfigReport(runtimes=runtimes, device_types=device_types)
+        for item in raw.get("discovered_devices") or []:
+            if isinstance(item, dict) and item.get("target_udid") and item.get("name"):
+                try:
+                    discovered_devices.append(DiscoveredDeviceItem.model_validate(item))
+                except Exception:
+                    pass
+        return SimulatorConfigReport(
+            runtimes=runtimes,
+            device_types=device_types,
+            discovered_devices=discovered_devices,
+        )
+
+
+async def _sync_discovered_devices_to_db(
+    session: AsyncSession,
+    auth: AuthenticatedWorker,
+    report: SimulatorConfigReport,
+) -> None:
+    """Sync live state + installed_apps of matching dictionary DeviceConfigs
+    and persist simulator_report on RunnerNode capabilities_json."""
+    from app.api.devices import is_protected_target
+
+    if auth.node is not None:
+        caps = dict(auth.node.capabilities_json) if isinstance(auth.node.capabilities_json, dict) else {}
+        caps["simulator_report"] = report.model_dump()
+        auth.node.capabilities_json = caps
+
+    if not report.discovered_devices:
+        return
+
+    by_udid: dict[str, DiscoveredDeviceItem] = {
+        d.target_udid: d
+        for d in report.discovered_devices
+        if d.target_udid and not is_protected_target(d.name, d.target_udid)
+    }
+    if not by_udid:
+        return
+
+    stmt = select(DeviceConfig).where(
+        DeviceConfig.provisioning_state != "pending_delete"
+    )
+    if auth.node is not None:
+        from sqlalchemy import or_ as _or, and_ as _and
+
+        stmt = stmt.where(
+            _or(
+                DeviceConfig.runner_node_id == auth.node.id,
+                _and(
+                    DeviceConfig.runner_node_id.is_(None),
+                    DeviceConfig.scope == "local",
+                    DeviceConfig.owner_user_id == auth.node.created_by_id,
+                ),
+                _and(
+                    DeviceConfig.runner_node_id.is_(None),
+                    DeviceConfig.scope == "cloud",
+                    _or(
+                        DeviceConfig.workspace_id == auth.workspace_id,
+                        DeviceConfig.workspace_id.is_(None),
+                    ),
+                ),
+            )
+        )
+
+    rows = (await session.execute(stmt)).scalars().all()
+    dirty = False
+    claimed_udids: set[str] = {r.target_udid for r in rows if r.target_udid}
+
+    for row in rows:
+        if row.target_udid and row.target_udid in by_udid:
+            disc = by_udid[row.target_udid]
+            row.status_detail = disc.state
+            row.installed_apps_json = [a.model_dump() for a in disc.installed_apps]
+            if row.provisioning_state != "ready":
+                row.provisioning_state = "ready"
+            dirty = True
+        elif not row.target_udid and row.device_kind == "emulator" and row.provisioning_state == "ready":
+            # Auto-bind legacy template rows (from before v0.17) to an unclaimed matching emulator if available
+            for udid, disc in by_udid.items():
+                if (
+                    udid not in claimed_udids
+                    and disc.device_kind == "emulator"
+                    and disc.platform == row.platform
+                    and (
+                        disc.device_identifier == row.device_identifier
+                        or disc.device_type == row.device_type
+                    )
+                    and not disc.name.startswith(("TA-", "Markov-warm-", "Markov-baseline-"))
+                ):
+                    row.target_udid = udid
+                    row.status_detail = disc.state
+                    row.installed_apps_json = [a.model_dump() for a in disc.installed_apps]
+                    claimed_udids.add(udid)
+                    dirty = True
+                    break
+
+    if dirty or auth.node is not None:
+        await session.commit()
+
+
+async def _collect_pending_device_ops(
+    session: AsyncSession,
+    auth: AuthenticatedWorker,
+) -> list[dict[str, Any]]:
+    """Return pending emulator create/delete operations assigned to this worker."""
+    from sqlalchemy import or_ as _or, and_ as _and
+
+    stmt = select(DeviceConfig).where(
+        DeviceConfig.provisioning_state.in_(["provisioning", "pending_delete"]),
+        DeviceConfig.device_kind == "emulator",
+    )
+    if auth.node is not None:
+        stmt = stmt.where(
+            _or(
+                DeviceConfig.runner_node_id == auth.node.id,
+                _and(
+                    DeviceConfig.runner_node_id.is_(None),
+                    DeviceConfig.scope == "local",
+                    DeviceConfig.owner_user_id == auth.node.created_by_id,
+                ),
+                _and(
+                    DeviceConfig.runner_node_id.is_(None),
+                    DeviceConfig.scope == "cloud",
+                    _or(
+                        DeviceConfig.workspace_id == auth.workspace_id,
+                        DeviceConfig.workspace_id.is_(None),
+                    ),
+                ),
+            )
+        )
+    else:
+        stmt = stmt.where(DeviceConfig.runner_node_id.is_(None))
+
+    rows = (await session.execute(stmt.order_by(DeviceConfig.created_at.asc()).limit(5))).scalars().all()
+    ops: list[dict[str, Any]] = []
+    for r in rows:
+        ops.append(
+            {
+                "op": "delete" if r.provisioning_state == "pending_delete" else "create",
+                "device_config_id": str(r.id),
+                "name": r.name or f"{r.device_type} ({r.os_version})",
+                "platform": r.platform,
+                "device_identifier": r.device_identifier,
+                "os_identifier": r.os_identifier,
+                "target_udid": r.target_udid,
+            }
+        )
+    return ops
 
 
 async def _cache_and_autoseed_simulators(
@@ -360,11 +509,18 @@ async def _cache_and_autoseed_simulators(
         for dev in picked:
             session.add(
                 DeviceConfig(
+                    name=f"{dev.name} · {best_runtime.name}"[:200],
+                    device_kind="emulator",
+                    scope="cloud",
+                    workspace_id=auth.workspace_id,
+                    owner_user_id=creator_id,
                     platform=platform,
                     device_type=dev.name[:200],
                     device_identifier=dev.identifier[:300],
                     os_version=best_runtime.name[:50],
                     os_identifier=best_runtime.identifier[:300],
+                    provisioning_state="provisioning",
+                    installed_apps_json=[],
                     is_active=True,
                     created_by_user_id=creator_id,
                 )
@@ -373,6 +529,8 @@ async def _cache_and_autoseed_simulators(
 
     if seeded_any:
         await session.commit()
+
+    await _sync_discovered_devices_to_db(session, auth, report)
 
 
 @router.post("/heartbeat")
@@ -394,11 +552,80 @@ async def worker_heartbeat(
     if payload.simulators is not None:
         await _cache_and_autoseed_simulators(session, auth, payload.simulators)
 
+    pending_ops = await _collect_pending_device_ops(session, auth)
     return {
         "ok": True,
         "node_id": str(auth.node.id) if auth.node else None,
         "workspace_id": str(auth.workspace_id) if auth.workspace_id else None,
+        "pending_device_ops": pending_ops,
     }
+
+
+class DeviceOpCompleteIn(BaseModel):
+    status: str  # "ready" | "deleted" | "error"
+    target_udid: str | None = None
+    state_detail: str | None = None
+    installed_apps: list[InstalledAppBuild] = Field(default_factory=list)
+
+
+@router.post("/device-ops/{device_config_id}/complete")
+async def complete_device_op(
+    device_config_id: UUID,
+    payload: DeviceOpCompleteIn,
+    auth: Annotated[AuthenticatedWorker, Depends(require_worker_auth)],
+    session: Annotated[AsyncSession, Depends(get_async_session)],
+) -> dict[str, Any]:
+    """Worker confirms physical creation, deletion, or update of an emulator target."""
+    dc = await session.get(DeviceConfig, device_config_id)
+    if dc is None:
+        return {"ok": True, "deleted": True}
+
+    if payload.status == "deleted":
+        await session.delete(dc)
+        await session.commit()
+        return {"ok": True, "deleted": True}
+
+    if payload.target_udid:
+        dc.target_udid = payload.target_udid.strip()
+    if payload.status == "error":
+        dc.provisioning_state = "error"
+    else:
+        dc.provisioning_state = "ready"
+    if payload.state_detail is not None:
+        dc.status_detail = payload.state_detail[:500]
+    if payload.installed_apps is not None:
+        dc.installed_apps_json = [a.model_dump() for a in payload.installed_apps]
+    if auth.node is not None and dc.runner_node_id is None and dc.scope == "local":
+        dc.runner_node_id = auth.node.id
+    await session.commit()
+    return {"ok": True, "target_udid": dc.target_udid, "provisioning_state": dc.provisioning_state}
+
+
+class DeviceInstalledAppsUpdateIn(BaseModel):
+    target_udid: str | None = None
+    state_detail: str | None = None
+    installed_apps: list[InstalledAppBuild] = Field(default_factory=list)
+
+
+@router.post("/devices/{device_config_id}/installed-apps")
+async def update_device_installed_apps(
+    device_config_id: UUID,
+    payload: DeviceInstalledAppsUpdateIn,
+    _auth: Annotated[AuthenticatedWorker, Depends(require_worker_auth)],
+    session: Annotated[AsyncSession, Depends(get_async_session)],
+) -> dict[str, Any]:
+    """Worker updates the live coexisting builds list on a persistent dictionary device."""
+    dc = await session.get(DeviceConfig, device_config_id)
+    if dc is None:
+        raise HTTPException(404, "DeviceConfig not found")
+    if payload.target_udid and not dc.target_udid:
+        dc.target_udid = payload.target_udid.strip()
+    if payload.state_detail:
+        dc.status_detail = payload.state_detail[:500]
+    dc.provisioning_state = "ready"
+    dc.installed_apps_json = [a.model_dump() for a in payload.installed_apps]
+    await session.commit()
+    return {"ok": True, "count": len(dc.installed_apps_json)}
 
 
 @router.post(
@@ -455,10 +682,36 @@ async def claim_next_pending_run(
         else:
             auth.node.last_heartbeat_at = datetime.now(timezone.utc)
 
-    stmt = select(Run).where(Run.status == RunStatus.PENDING.value)
+    stmt = select(Run).outerjoin(DeviceConfig, Run.device_config_id == DeviceConfig.id).where(
+        Run.status == RunStatus.PENDING.value
+    )
 
     if auth.node is not None and auth.workspace_id is not None:
         stmt = stmt.where(Run.workspace_id == auth.workspace_id)
+
+    from sqlalchemy import or_ as _or, and_ as _and
+
+    if auth.node is not None:
+        stmt = stmt.where(
+            _or(
+                Run.device_config_id.is_(None),
+                DeviceConfig.runner_node_id == auth.node.id,
+                _and(
+                    DeviceConfig.runner_node_id.is_(None),
+                    _or(
+                        DeviceConfig.scope != "local",
+                        DeviceConfig.owner_user_id == auth.node.created_by_id,
+                    ),
+                ),
+            )
+        )
+    else:
+        stmt = stmt.where(
+            _or(
+                Run.device_config_id.is_(None),
+                DeviceConfig.runner_node_id.is_(None),
+            )
+        )
 
     # A build reference exists only on the Mac that selected it.
     eligible = Run.demo_sequence.is_(None)
@@ -719,10 +972,19 @@ async def claim_next_pending_run(
             default_top_k = model.default_top_k
             default_min_p = model.default_min_p
 
+    run_dc: DeviceConfig | None = None
+    if getattr(run, "device_config_id", None) is not None:
+        run_dc = await session.get(DeviceConfig, run.device_config_id)
+
     return RunClaimResponse(
         run_id=run.id,
         bundle_id=run.bundle_id,
         device_id=run.device_id,
+        device_config_id=getattr(run, "device_config_id", None),
+        device_name=(run_dc.name if run_dc else None),
+        device_kind=(run_dc.device_kind if run_dc else "emulator"),
+        device_scope=(run_dc.scope if run_dc else "cloud"),
+        target_udid=(run_dc.target_udid if run_dc else None),
         platform=run.platform,
         mode=run.mode,
         max_steps=run.max_steps,
@@ -733,8 +995,8 @@ async def claim_next_pending_run(
         device_type=run.device_type,
         os_version=run.os_version,
         app_file_path=run.app_file_path,
-        baseline_udid=run.baseline_udid,
-        save_baseline_name=getattr(run, "save_baseline_name", None),
+        install_mode=getattr(run, "install_mode", "side_by_side") or "side_by_side",
+        reset_app_data=bool(getattr(run, "reset_app_data", False)),
         auth_scenario_id=(
             str(run.auth_scenario_id)
             if getattr(run, "auth_scenario_id", None) is not None
@@ -885,7 +1147,8 @@ async def _accept_events(run_id, events, sequence, auth, session):
     await session.commit()
     for message in messages:
         await _safe_publish_run_event(str(run_id), message)
-    return {"accepted": True}
+    pending_ops = await _collect_pending_device_ops(session, auth)
+    return {"accepted": True, "pending_device_ops": pending_ops}
 
 
 async def _apply_event(run, event, auth, session):
@@ -1263,7 +1526,8 @@ async def report_simulator_config(
 ) -> dict:
     """Worker reports available runtimes + device types on startup."""
     await _cache_and_autoseed_simulators(session, auth, payload)
-    return {"accepted": True}
+    pending_ops = await _collect_pending_device_ops(session, auth)
+    return {"accepted": True, "pending_device_ops": pending_ops}
 
 
 @router.post("/knowledge-query", dependencies=[Depends(require_worker_token)])

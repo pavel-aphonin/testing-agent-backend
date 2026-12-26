@@ -620,6 +620,16 @@ def localize_help_article_dict(data: dict[str, Any], lang: str) -> dict[str, Any
 # ── Release Notes (English translations by version) ──────────────────────────
 
 RELEASE_NOTES_EN: dict[str, dict[str, str]] = {
+    "0.17.0": {
+        "title": "Cloud & Local Emulators and Physical Devices Directory, Coexisting Side-by-Side App Builds & Per-Run Data Reset",
+        "excerpt": "Structured the device directory into cloud (workspace-shared) and local (strictly personal) emulators and physical devices, enabled side-by-side installation of multiple builds on the same emulator, and added an explicit per-run data reset toggle while removing session snapshots.",
+        "body_md": (
+            "## What's new in v0.17.0\n\n"
+            "- **Emulators & Physical Devices Directory (Cloud & Local)** — *Dictionaries → Emulators & Devices* now manages four distinct categories: **cloud emulators** and **cloud physical devices** (shared across the workspace), plus **local emulators** and **local physical devices** (visible exclusively to their owner). New emulators are provisioned directly from the directory, and existing emulators or USB devices can be attached in one click.\n"
+            "- **Multiple coexisting app builds on a single emulator** — in *New Run*, choose an already-installed build without uploading a file, or install a new build **side-by-side** alongside existing builds so two or more versions live and run independently on the same emulator.\n"
+            "- **Surgical previous-run data reset & zero snapshot crutches** — added a dedicated *Reset previous run data* switch that clears sandbox storage, preferences, and Keychain entries strictly for the selected build while leaving sibling builds intact. Session snapshots have been completely removed so login flows execute cleanly as standard scenarios."
+        ),
+    },
     "0.16.12": {
         "title": "Core & 'AI Only' (11 Models + 2 Algorithmic Roles) Speedup, Native Metal Multi-Model Router & Warm Android Pipeline",
         "excerpt": "Accelerated iOS & Android execution, mapped all 13 local 'AI Only' roles 1-to-1 across 11 unique Western models (8 Metal GGUF + 3 MPS Perception) and 2 algorithmic modules, and resolved 17 input, screenshot, and settle regressions.",

@@ -10,7 +10,6 @@ from app.models.app_package import (
     AppReview,
 )
 from app.models.attribute import Attribute, AttributeValue
-from app.models.baseline_snapshot import BaselineSnapshot
 from app.models.branding import BRANDING_SINGLETON_ID, SystemBranding
 from app.models.custom_dictionary import (
     CustomDictionary,
@@ -87,7 +86,6 @@ __all__ = [
     "AppReview",
     "Attribute",
     "AttributeValue",
-    "BaselineSnapshot",
     "BRANDING_SINGLETON_ID",
     "SystemBranding",
     "CustomDictionary",

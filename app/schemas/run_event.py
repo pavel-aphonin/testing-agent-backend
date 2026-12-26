@@ -117,18 +117,17 @@ class RunClaimResponse(BaseModel):
     # default). None means "no override" — the worker uses its
     # TA_LLM_MODEL_NAME env var as before.
     llm_model_name: str | None = None
-    # V2 auto-provisioning fields (None for legacy V1 runs)
+    # Selected dictionary device/emulator + build installation mode
+    device_config_id: UUID | None = None
+    device_name: str | None = None
+    device_kind: str = "emulator"
+    device_scope: str = "cloud"
+    target_udid: str | None = None
     device_type: str | None = None
     os_version: str | None = None
     app_file_path: str | None = None
-    # PER-162: when set, the worker takes the clone-from-baseline
-    # path: `simctl clone <baseline_udid> TA-<run_id>` instead of
-    # `simctl create + install`. The baseline is a pre-configured
-    # simulator (logged in, onboarded, permissions granted) — clone
-    # starts in the authorised zone. Mutually exclusive with
-    # ``device_type``/``os_version`` (operator picks one path).
-    baseline_udid: str | None = None
-    save_baseline_name: str | None = None
+    install_mode: str = "side_by_side"
+    reset_app_data: bool = False
     auth_scenario_id: str | None = None
     # Test data the agent can use when filling form fields.
     # Keyed by semantic name (e.g. "email", "password", "phone") — the agent
