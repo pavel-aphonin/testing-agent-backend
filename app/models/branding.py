@@ -5,7 +5,7 @@ defaults. The row exists so updates can be SQL ``UPDATE`` rather than
 upsert-gymnastics, and so the updated_at/by columns work cleanly.
 
 Defaults (empty row) mean "use the built-in Markov branding": the
-animated flip-logo component on the frontend plus the string «Марков».
+transparent Focus mark on the frontend plus the string «Марков».
 Any field left NULL in the row also falls back to the default for that
 field — so an admin can change just the product name without having to
 upload a logo, or vice versa.
@@ -47,20 +47,18 @@ class SystemBranding(Base):
     short_name: Mapped[str | None] = mapped_column(String(40), nullable=True)
 
     # Path under ``app_uploads_dir`` to a raster / SVG logo. When NULL,
-    # the frontend uses the built-in animated flip logo. 120×120 is a
+    # the frontend uses the built-in Focus mark. 120×120 is a
     # sensible ceiling — the component renders at 32–64px.
     logo_path: Mapped[str | None] = mapped_column(Text, nullable=True)
 
     # Optional second image. If provided alongside ``logo_path``, the
-    # frontend animates a 3D flip between the two, matching the
-    # Markov/Alfa style. Keeps the product feeling alive for companies
-    # that want to show their own brand+accent mark.
+    # frontend crossfades on hover unless reduced motion is requested.
     logo_back_path: Mapped[str | None] = mapped_column(Text, nullable=True)
 
     # Browser tab icon. Separate from the logo on purpose — favicons
     # are typically square raster / ICO with tight pixel budgets, while
     # the sidebar logo is happy with any aspect and likely SVG. When
-    # NULL the frontend falls back to the default Vite favicon.
+    # NULL the frontend falls back to the built-in favicon.
     favicon_path: Mapped[str | None] = mapped_column(Text, nullable=True)
 
     # Full set of theme tokens — shape mirrors Ant Design's ``theme.token``

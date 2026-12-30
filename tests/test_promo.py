@@ -94,6 +94,12 @@ class PromoIntegration(unittest.IsolatedAsyncioTestCase):
                     {"source": "youtube", "content": "ru-a", "requests": 1},
                     {"source": "youtube", "content": "ru-b", "requests": 1},
                 ])
+                timed = await api.get(STATS, params={**dates, "include_last": "true"})
+                self.assertEqual(timed.status_code, 200)
+                rows = timed.json()
+                timestamps = [datetime.fromisoformat(row.pop("last_request")) for row in rows]
+                self.assertTrue(all(value.tzinfo is not None for value in timestamps))
+                self.assertEqual(rows, report.json())
                 empty = await api.get(STATS, params={"start": "2000-01-01", "end": "2000-01-01"})
                 self.assertEqual(empty.json(), [])
                 invalid = await api.get(STATS, params={"start": "2026-03-01", "end": "2026-01-01"})

@@ -380,7 +380,7 @@ _RU_PATTERNS_TO_EN: list[tuple[re.Pattern[str], Callable[[re.Match[str]], str]]]
         lambda m: f"Requires {_WS_ROLE_WORD_RU_TO_EN.get(m.group(1), m.group(1))} role in workspace",
     ),
     (
-        re.compile(r"^(Jira|AlfaGen|SSE|LLM) недоступ(?:ен|на): (.+)$"),
+        re.compile(r"^(Jira|GenAI|SSE|LLM) недоступ(?:ен|на): (.+)$"),
         lambda m: f"{m.group(1)} service unavailable: {m.group(2)}",
     ),
     (

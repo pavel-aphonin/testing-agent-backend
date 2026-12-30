@@ -126,6 +126,7 @@ class RunClaimResponse(BaseModel):
     device_type: str | None = None
     os_version: str | None = None
     app_file_path: str | None = None
+    byok_selection: dict | None = None
     install_mode: str = "side_by_side"
     reset_app_data: bool = False
     auth_scenario_id: str | None = None

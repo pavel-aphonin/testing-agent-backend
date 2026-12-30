@@ -11,7 +11,7 @@ from typing import Annotated
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, status
-from sqlalchemy import select, update
+from sqlalchemy import String, cast, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.users import current_active_user
@@ -62,13 +62,30 @@ class InviteCreate(BaseModel):
 
 # ── Notifications ────────────────────────────────────────────────────────────
 
+def _visible_notifications(user_id: UUID):
+    """Keep resolved invites out of both the action list and its badge.
+
+    A workspace invite may also be answered outside the bell. Read status
+    alone cannot indicate whether the invitation is still actionable.
+    """
+    pending = select(WorkspaceInvitation.id).where(
+        WorkspaceInvitation.invitee_user_id == user_id,
+        WorkspaceInvitation.status == "pending",
+        cast(WorkspaceInvitation.id, String) == Notification.payload["invitation_id"].astext,
+    ).exists()
+    return (
+        Notification.user_id == user_id,
+        or_(Notification.type != "workspace_invite", pending),
+    )
+
+
 @router.get("", response_model=list[NotificationRead])
 async def list_notifications(
     user: Annotated[User, Depends(current_active_user)],
     session: Annotated[AsyncSession, Depends(get_async_session)],
     unread_only: bool = False,
 ) -> list[Notification]:
-    q = select(Notification).where(Notification.user_id == user.id)
+    q = select(Notification).where(*_visible_notifications(user.id))
     if unread_only:
         q = q.where(Notification.is_read == False)  # noqa: E712
     q = q.order_by(Notification.created_at.desc()).limit(50)
@@ -82,13 +99,13 @@ async def unread_count(
     session: Annotated[AsyncSession, Depends(get_async_session)],
 ) -> dict:
     """Cheap counter for the bell badge — polled every few seconds."""
-    result = await session.execute(
-        select(Notification).where(
-            Notification.user_id == user.id,
-            Notification.is_read == False,  # noqa: E712
+    count = await session.scalar(
+        select(func.count()).select_from(Notification).where(
+            *_visible_notifications(user.id),
+            Notification.is_read.is_(False),
         )
     )
-    return {"count": len(list(result.scalars().all()))}
+    return {"count": count or 0}
 
 
 @router.post("/{notif_id}/read", status_code=204)
@@ -267,7 +284,7 @@ async def accept_invitation(
     user: Annotated[User, Depends(current_active_user)],
     session: Annotated[AsyncSession, Depends(get_async_session)],
 ) -> dict:
-    inv = await session.get(WorkspaceInvitation, inv_id)
+    inv = await session.get(WorkspaceInvitation, inv_id, with_for_update=True)
     if inv is None:
         raise HTTPException(404, "Приглашение не найдено")
     if inv.invitee_user_id != user.id:
@@ -299,7 +316,7 @@ async def decline_invitation(
     user: Annotated[User, Depends(current_active_user)],
     session: Annotated[AsyncSession, Depends(get_async_session)],
 ) -> dict:
-    inv = await session.get(WorkspaceInvitation, inv_id)
+    inv = await session.get(WorkspaceInvitation, inv_id, with_for_update=True)
     if inv is None:
         raise HTTPException(404, "Приглашение не найдено")
     if inv.invitee_user_id != user.id:

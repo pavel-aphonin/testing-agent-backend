@@ -24,6 +24,7 @@ class RunnerNodeCreate(BaseModel):
 
 
 class RunnerNodeUpdate(BaseModel):
+    is_shared: bool | None = Field(None, strict=True)
     name: str | None = Field(default=None, min_length=1, max_length=128)
     is_active: bool | None = None
     profile_mode: str | None = Field(default=None, max_length=32)
@@ -36,6 +37,7 @@ class RunnerNodeRead(BaseModel):
     workspace_id: UUID | None = None
     created_by_id: UUID | None = None
     name: str
+    is_shared: bool
     token_prefix: str
     profile_mode: str
     status: str

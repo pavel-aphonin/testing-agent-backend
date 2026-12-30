@@ -125,12 +125,17 @@ class AssistantChatResponse(BaseModel):
 
 # ---------- Context loaders ----------
 
-async def _load_run_context(run_id: UUID, session: AsyncSession, lang: str = "ru") -> str:
+async def _load_run_context(
+    run_id: UUID, session: AsyncSession, user: User, lang: str = "ru"
+) -> str:
     """Render run + defects summary as plain text for the prompt."""
     run = (
         await session.execute(select(Run).where(Run.id == run_id))
     ).scalar_one_or_none()
     if run is None:
+        return ""
+    from app.api.runs import _can_access_run
+    if not await _can_access_run(user, run, session):
         return ""
 
     # Top 20 defects, P0 first.
@@ -212,13 +217,22 @@ async def _load_run_context(run_id: UUID, session: AsyncSession, lang: str = "ru
 
 
 async def _load_scenario_context(
-    scenario_id: UUID, session: AsyncSession, lang: str = "ru",
+    scenario_id: UUID, session: AsyncSession, user: User, lang: str = "ru",
 ) -> str:
     """Render scenario steps for the prompt."""
     sc = (
         await session.execute(select(Scenario).where(Scenario.id == scenario_id))
     ).scalar_one_or_none()
     if sc is None:
+        return ""
+    from app.services.access_scope import row_visible, visible_workspace_ids
+    allowed = await visible_workspace_ids(session, user)
+    if not row_visible(
+        workspace_id=sc.workspace_id,
+        owner_id=sc.created_by_user_id,
+        user_id=user.id,
+        allowed=allowed,
+    ):
         return ""
 
     steps = (sc.steps_json or {}).get("steps", [])
@@ -251,7 +265,7 @@ async def _load_scenario_context(
 
 
 async def _build_context_block(
-    ctx: AssistantContext | None, session: AsyncSession, lang: str = "ru",
+    ctx: AssistantContext | None, session: AsyncSession, user: User, lang: str = "ru",
 ) -> str:
     """Combine all context loaders into one prompt section. Empty if no context."""
     if ctx is None:
@@ -259,9 +273,9 @@ async def _build_context_block(
 
     blocks: list[str] = []
     if ctx.run_id is not None:
-        blocks.append(await _load_run_context(ctx.run_id, session, lang=lang))
+        blocks.append(await _load_run_context(ctx.run_id, session, user, lang=lang))
     if ctx.scenario_id is not None:
-        blocks.append(await _load_scenario_context(ctx.scenario_id, session, lang=lang))
+        blocks.append(await _load_scenario_context(ctx.scenario_id, session, user, lang=lang))
     if ctx.route:
         blocks.append(
             f"User is currently viewing route: {ctx.route}"
@@ -287,14 +301,14 @@ def _clean(text: str) -> str:
 async def chat(
     payload: AssistantChatRequest,
     request: Request,
-    _user: Annotated[User, Depends(require_permission("assistant.use"))],
+    user: Annotated[User, Depends(require_permission("assistant.use"))],
     session: Annotated[AsyncSession, Depends(get_async_session)],
 ) -> AssistantChatResponse:
     """Multi-turn chat with the helper. Context is hydrated server-side."""
     lang = pick_request_lang(request)
     llm_url = (settings.rag_llm_base_url or settings.llm_base_url).rstrip("/")
 
-    context_block = await _build_context_block(payload.context, session, lang=lang)
+    context_block = await _build_context_block(payload.context, session, user, lang=lang)
     base_prompt = SYSTEM_PROMPT_EN if lang == "en" else SYSTEM_PROMPT
     system = base_prompt
     if context_block:

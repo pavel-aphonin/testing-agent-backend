@@ -2,7 +2,7 @@
 
 The original design hard-coded every LLM prompt as a Python string. That
 worked while there was one stack with one operator, but the moment we
-sell the platform to anyone else (Альфа-Банк first, then anyone), the
+sell the platform to anyone else, the
 admin needs a way to tweak phrasing without a deploy AND a safety net
 to undo their changes — so the prompts move to the database.
 

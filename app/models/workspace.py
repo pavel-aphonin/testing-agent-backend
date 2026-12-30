@@ -43,7 +43,7 @@ class Workspace(Base):
     id: Mapped[uuid.UUID] = mapped_column(
         PG_UUID(as_uuid=True), primary_key=True, default=uuid.uuid4
     )
-    # URL-friendly slug, e.g. "alfa-mobile"
+    # URL-friendly slug, e.g. "mobile-qa"
     code: Mapped[str] = mapped_column(String(50), unique=True, nullable=False)
     name: Mapped[str] = mapped_column(String(200), nullable=False)
     description: Mapped[str | None] = mapped_column(Text, nullable=True)

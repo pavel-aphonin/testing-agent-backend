@@ -49,6 +49,7 @@ class User(SQLAlchemyBaseUserTableUUID, Base):
         nullable=False,
     )
 
+    full_name: Mapped[str | None] = mapped_column(String(120), nullable=True)
     # Path (under ``app_uploads_dir``) to this user's avatar image.
     # When NULL, the UI renders the default red circle with the first
     # letter of the email. Served by the public ``/avatar-assets/``

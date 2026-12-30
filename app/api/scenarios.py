@@ -119,12 +119,20 @@ async def list_scenarios(
     caller belongs to the workspace.
     """
     from app.auth.users import require_workspace_membership
+    from app.services.access_scope import visible_workspace_ids, workspace_filter
     await require_workspace_membership(session, user, workspace_id)
     q = select(Scenario)
     if only_active:
         q = q.where(Scenario.is_active.is_(True))
     if workspace_id is not None:
         q = q.where(Scenario.workspace_id == workspace_id)
+    else:
+        allowed = await visible_workspace_ids(session, user)
+        scope = workspace_filter(
+            Scenario.workspace_id, Scenario.created_by_user_id, user.id, allowed
+        )
+        if scope is not None:
+            q = q.where(scope)
     q = q.order_by(Scenario.created_at.desc())
     result = await session.execute(q)
     items = list(result.scalars().all())

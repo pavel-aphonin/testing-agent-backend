@@ -1,0 +1,203 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Анализ запуска через GenAI</title>
+  <style>
+    body { font-family: -apple-system, BlinkMacSystemFont, sans-serif; margin: 0; padding: 24px; background: #fafafa; }
+    h1 { color: #EE3424; margin-top: 0; font-size: 20px; }
+    .card { background: #fff; padding: 16px; border-radius: 8px; border: 1px solid #eee; margin-bottom: 12px; }
+    label { display: block; margin-top: 12px; font-size: 13px; font-weight: 600; }
+    textarea, select { width: 100%; padding: 8px; border: 1px solid #ddd; border-radius: 4px; font-size: 14px; box-sizing: border-box; font-family: inherit; }
+    textarea { min-height: 100px; resize: vertical; }
+    button { background: #EE3424; color: white; border: 0; padding: 8px 16px; border-radius: 4px; cursor: pointer; font-size: 14px; margin-top: 12px; }
+    button:disabled { opacity: 0.5; }
+    .muted { color: #999; font-size: 12px; }
+    .ok { color: #15803d; padding: 8px 12px; background: #F0FDF4; border-radius: 4px; margin-top: 8px; font-size: 12px; }
+    .err { color: #cf1322; padding: 8px 12px; background: #FEF2F2; border-radius: 4px; margin-top: 8px; font-size: 12px; }
+    pre { background: #f5f5f5; padding: 12px; border-radius: 4px; font-size: 12px; white-space: pre-wrap; line-height: 1.5; }
+    body{font-size:14px;color:#191a1d;background:#f4f5f8;padding:clamp(12px, 3vw, 28px)}
+    h1{color:inherit;font-size:22px;letter-spacing:-.4px}
+    .card{border-radius:16px;border:1px solid #dde0e7;padding:20px}
+    textarea,select,button{min-height:42px;border-radius:9px}
+    button{background:#b93423;font-weight:600}
+    .muted{color:#62697a;line-height:1.5;overflow-wrap:anywhere}
+    :root[data-theme="dark"]{color-scheme:dark}
+    :root[data-theme="dark"] body{color:#f6f6f8;background:#161618}
+    :root[data-theme="dark"] .card{background:#202024;border-color:#37373e}
+    :root[data-theme="dark"] .muted{color:#bcbcc6}
+    :root[data-theme="dark"] :is(select,textarea,pre){color:#f6f6f8;background:#19191c;border-color:#47474f}
+  </style>
+</head>
+<body>
+  <h1 data-en="Analyze a run with GenAI">Анализ запуска через GenAI</h1>
+  <p class="muted"><span data-en="Run">Запуск</span> · <code id="run-id">—</code></p>
+
+  <div class="card">
+    <label for="model" data-en="Model">Модель</label>
+    <select id="model"></select>
+
+    <label for="task" data-en="Analysis">Что проанализировать</label>
+    <select id="task">
+      <option data-en="Run summary" value="summary">Краткое резюме запуска</option>
+      <option data-en="Review defects" value="defects">Разобрать найденные дефекты</option>
+      <option data-en="Screen coverage" value="coverage">Оценить покрытие экранов</option>
+      <option data-en="Custom request" value="custom">Свой запрос</option>
+    </select>
+
+    <label for="extra" data-en="Additional instructions">Дополнительный промпт</label>
+    <textarea id="extra" placeholder="Необязательно. Здесь можно добавить контекст или переформулировать задачу"></textarea>
+
+    <p class="muted" data-en="The model service will receive the run summary, screen names, transitions and your instructions.">Сервис модели получит сводку прогона, названия экранов, переходы и ваши инструкции.</p>
+    <button id="run" data-en="Analyze run" disabled>Запустить анализ</button>
+    <div id="status" role="status"></div>
+  </div>
+
+  <div class="card">
+    <strong data-en="Result">Результат</strong>
+    <pre id="result">Нажмите «Запустить анализ»</pre>
+  </div>
+
+<script>
+  let token = null, apiBase = null, ctx = null, runId = null;
+
+  const PROMPTS = {
+    summary: "Краткое резюме: опиши, что удалось исследовать за запуск. Сколько экранов, какие основные пути, где агент застревал. Пиши сжато, списком.",
+    defects: "Разбор найденных дефектов. Сгруппируй по типам (UX, функциональные, перформанс), предложи для каждого приоритет и примерную причину.",
+    coverage: "Оценка покрытия: какие экраны были пройдены, что осталось не исследовано, какие пути можно добавить в сценарии.",
+    custom: "",
+  };
+
+  let english = false;
+  const tr = (ru, en) => english ? en : ru;
+  const promptEn = {
+    summary: "Summarize this run, key paths, screen count and where the agent got stuck.",
+    defects: "Review possible issues and their priority. Distinguish hypotheses from observed facts.",
+    coverage: "Assess screen coverage and suggest paths to add to the test scenarios.",
+    custom: "",
+  };
+  const statusEl = document.getElementById("status");
+  function showStatus(message, ok = false) {
+    statusEl.textContent = message;
+    statusEl.className = message ? (ok ? "ok" : "err") : "";
+  }
+  window.addEventListener("message", async (evt) => {
+    if (evt.source !== window.parent || !["markov.bootstrap", "markov.appearance"].includes(evt.data?.type)) return;
+    english = evt.data.language === "en";
+    document.documentElement.lang = english ? "en" : "ru";
+    document.documentElement.dataset.theme = evt.data.theme === "dark" ? "dark" : "light";
+    document.querySelectorAll("[data-en]").forEach(el => {
+      if (!el.dataset.ru) el.dataset.ru = el.textContent;
+      el.textContent = tr(el.dataset.ru, el.dataset.en);
+    });
+    document.getElementById("extra").placeholder = tr("Необязательно. Добавьте контекст или уточните задачу.", "Optional. Add context or refine the task.");
+    if (evt.data.type !== "markov.bootstrap") return;
+    token = evt.data.token;
+    apiBase = evt.data.apiBase ?? "";
+    runId = evt.data.context?.run_id;
+    document.getElementById("run-id").textContent = runId || "—";
+    document.getElementById("result").textContent = tr("Нажмите «Запустить анализ»", "Select Analyze run to start.");
+    if (!runId) {
+      showStatus(tr("Откройте анализ из отчёта о запуске.", "Open analysis from a run report."));
+      return;
+    }
+    try {
+      const r = await fetch(apiBase + "/api/apps/me/context", { headers: { Authorization: "Bearer " + token } });
+      if (!r.ok) throw new Error();
+      ctx = await r.json();
+      const sel = document.getElementById("model");
+      const data = await genai("/ping");
+      const models = data.models?.map(m => m.id || m).filter(id => typeof id === "string");
+      if (!models?.length) throw new Error();
+      sel.replaceChildren(...models.map(id => new Option(id, id, false, id === ctx.settings?.default_model)));
+      document.getElementById("run").disabled = false;
+    } catch {
+      showStatus(tr("Сервис недоступен. Проверьте настройки интеграции.", "Service unavailable. Check the integration settings."));
+    }
+  });
+  window.parent.postMessage({ type: "markov.ready" }, "*");
+
+  async function genai(path, opts = {}) {
+    const url = `${apiBase}/api/apps/builtins/genai${path}`;
+    const params = new URLSearchParams({ installation_id: ctx.installation_id, ...(opts.params || {}) });
+    const fetchOpts = {
+      method: opts.method || "GET",
+      headers: { Authorization: "Bearer " + token, ...(opts.body ? { "Content-Type": "application/json" } : {}) },
+    };
+    if (opts.body) fetchOpts.body = JSON.stringify(opts.body);
+    const resp = await fetch(`${url}?${params}`, fetchOpts);
+    const data = resp.status === 204 ? null : await resp.json();
+    if (!resp.ok) throw new Error(data?.detail || resp.statusText);
+    return data;
+  }
+
+  document.getElementById("run").onclick = async () => {
+    const btn = document.getElementById("run");
+    const result = document.getElementById("result");
+    btn.disabled = true;
+    showStatus("");
+    result.textContent = tr("Собираем данные запуска…", "Loading run details…");
+
+    try {
+      if (!runId) throw new Error("run_id не передан");
+
+      // 1. Pull run results via Markov API
+      const runResp = await fetch(apiBase + "/api/runs/" + runId + "/results", {
+        headers: { Authorization: "Bearer " + token },
+      });
+      if (!runResp.ok) throw new Error("Не удалось получить данные запуска");
+      const runData = await runResp.json();
+
+      const screens = runData.screens || [];
+      const edges = runData.edges || [];
+      const context = `
+Запуск ${runData.run?.title || runId}:
+- Найдено экранов: ${screens.length}
+- Выполнено переходов: ${edges.length}
+- Режим: ${runData.run?.mode}
+- Статус: ${runData.run?.status}
+
+Экраны:
+${screens.slice(0, 30).map((s) => `  - ${s.name} (посещений: ${s.visit_count})`).join("\n")}
+
+Переходы (первые 30):
+${edges.slice(0, 30).map((e) => `  - ${e.action_type}${e.action_details_json?.element ? " «" + e.action_details_json.element + "»" : ""}`).join("\n")}
+`.trim();
+
+      const taskKind = document.getElementById("task").value;
+      const extra = document.getElementById("extra").value.trim();
+      const sysPrompt = english ? "You are a QA analyst. Analyze this mobile app test run and respond in English." : "Ты — QA-аналитик. Анализируй результаты исследования мобильного приложения агентом-тестировщиком. Отвечай на русском, структурировано.";
+      const userPrompt = [
+        context,
+        "",
+        (english ? promptEn : PROMPTS)[taskKind],
+        extra,
+      ].filter(Boolean).join("\n\n");
+
+      result.textContent = tr("Ждём ответ модели…", "Waiting for a reply…");
+      const chat = await genai("/chat", {
+        method: "POST",
+        body: {
+          model: document.getElementById("model").value,
+          messages: [
+            { role: "system", content: sysPrompt },
+            { role: "user", content: userPrompt },
+          ],
+          n: 1,
+        },
+      });
+      const reply = chat?.choices?.[0]?.message?.content;
+      if (!reply) throw new Error();
+      result.textContent = reply;
+      showStatus(tr("Готово", "Done"), true);
+    } catch (e) {
+      result.textContent = "";
+      showStatus(tr("Не удалось выполнить анализ. Проверьте доступ к запуску и модели.", "Analysis failed. Check your access to the run and model."));
+    } finally {
+      btn.disabled = false;
+    }
+  };
+</script>
+</body>
+</html>

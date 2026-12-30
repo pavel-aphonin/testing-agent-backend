@@ -29,6 +29,7 @@ from app.models.knowledge import EMBEDDING_DIM, KnowledgeChunk, KnowledgeDocumen
 from app.models.user import User
 from app.schemas.knowledge import (
     KnowledgeDocumentCreate,
+    KnowledgeDocumentRename,
     KnowledgeDocumentDetail,
     KnowledgeDocumentSummary,
     KnowledgeMatch,
@@ -54,6 +55,17 @@ async def list_documents(
     q = select(KnowledgeDocument)
     if workspace_id is not None:
         q = q.where(KnowledgeDocument.workspace_id == workspace_id)
+    else:
+        from app.services.access_scope import visible_workspace_ids, workspace_filter
+        allowed = await visible_workspace_ids(session, user)
+        scope = workspace_filter(
+            KnowledgeDocument.workspace_id,
+            KnowledgeDocument.uploaded_by_user_id,
+            user.id,
+            allowed,
+        )
+        if scope is not None:
+            q = q.where(scope)
     q = q.order_by(KnowledgeDocument.uploaded_at.desc())
     result = await session.execute(q)
     return list(result.scalars().all())
@@ -271,6 +283,47 @@ async def get_document(
     # so they can backfill them.
     await require_workspace_membership(session, user, document.workspace_id)
     return document
+
+
+@router.patch("/documents/{document_id}", response_model=KnowledgeDocumentSummary)
+async def rename_document(
+    document_id: UUID,
+    payload: KnowledgeDocumentRename,
+    user: Annotated[User, Depends(require_permission("knowledge.edit"))],
+    session: Annotated[AsyncSession, Depends(get_async_session)],
+) -> KnowledgeDocument:
+    document = await session.get(KnowledgeDocument, document_id)
+    if document is None:
+        raise HTTPException(404, "Document not found")
+    await require_workspace_membership(session, user, document.workspace_id)
+    document.title = payload.title
+    await session.commit()
+    await session.refresh(document)
+    return document
+
+
+@router.get("/documents/{document_id}/chunks/{position}")
+async def read_chunk(
+    document_id: UUID,
+    position: int,
+    user: Annotated[User, Depends(require_permission("knowledge.view"))],
+    session: Annotated[AsyncSession, Depends(get_async_session)],
+) -> dict[str, str]:
+    document = await session.get(KnowledgeDocument, document_id)
+    if document is None:
+        raise HTTPException(404, "Document not found")
+    await require_workspace_membership(session, user, document.workspace_id)
+    if position < 1 or position > document.chunk_count:
+        raise HTTPException(404, "Chunk not found")
+    text = await session.scalar(
+        select(KnowledgeChunk.text)
+        .where(KnowledgeChunk.document_id == document_id)
+        .order_by(KnowledgeChunk.chunk_idx)
+        .offset(position - 1).limit(1)
+    )
+    if text is None:
+        raise HTTPException(404, "Chunk not found")
+    return {"text": text}
 
 
 # --------------------------------------------------------------- delete ----
@@ -512,6 +565,40 @@ async def query_knowledge_base(
     # workspace from the allow-list).
     if payload.workspace_id is not None:
         stmt = stmt.where(KnowledgeDocument.workspace_id == payload.workspace_id)
+    else:
+        from app.services.access_scope import visible_workspace_ids, workspace_filter
+        allowed = await visible_workspace_ids(session, user)
+        scope = workspace_filter(
+            KnowledgeDocument.workspace_id,
+            KnowledgeDocument.uploaded_by_user_id,
+            user.id,
+            allowed,
+        )
+        if scope is not None:
+            stmt = stmt.where(scope)
+    if payload.document_ids:
+        visible_docs = await session.execute(
+            select(KnowledgeDocument.id, KnowledgeDocument.workspace_id, KnowledgeDocument.uploaded_by_user_id).where(
+                KnowledgeDocument.id.in_(payload.document_ids)
+            )
+        )
+        from app.services.access_scope import row_visible, visible_workspace_ids
+        allowed_docs = await visible_workspace_ids(session, user)
+        rows = visible_docs.all()
+        found = set()
+        for doc_id, doc_ws, owner_id in rows:
+            found.add(doc_id)
+            if not row_visible(
+                workspace_id=doc_ws,
+                owner_id=owner_id,
+                user_id=user.id,
+                allowed=allowed_docs,
+            ):
+                raise HTTPException(status_code=403, detail="Нет доступа к документу базы знаний")
+            if payload.workspace_id is not None and doc_ws != payload.workspace_id:
+                raise HTTPException(status_code=403, detail="Нет доступа к документу базы знаний")
+        if found != set(payload.document_ids):
+            raise HTTPException(status_code=404, detail="Документ не найден")
     stmt = stmt.order_by(distance).limit(retrieval_k)
     rows = (await session.execute(stmt)).all()
 

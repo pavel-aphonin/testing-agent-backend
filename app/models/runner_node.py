@@ -36,6 +36,9 @@ class RunnerNode(Base):
         nullable=True,
     )
 
+    is_shared: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default="false"
+    )
     name: Mapped[str] = mapped_column(String(128), nullable=False)
     token_prefix: Mapped[str] = mapped_column(String(28), nullable=False)
     token_hash: Mapped[str] = mapped_column(

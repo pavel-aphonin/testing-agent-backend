@@ -279,6 +279,29 @@ def _coerce_simulator_report(
         )
 
 
+def _worker_device_visibility(auth: AuthenticatedWorker):
+    """Keep discovery, pending work and worker callbacks under the same ownership rules."""
+    from sqlalchemy import and_, or_
+
+    node = auth.node
+    if node is None:
+        return DeviceConfig.runner_node_id.is_(None)
+    assigned = or_(DeviceConfig.runner_node_id == node.id, DeviceConfig.runner_node_id.is_(None))
+    own_local = and_(
+        DeviceConfig.scope == "local",
+        DeviceConfig.owner_user_id.is_not(None),
+        DeviceConfig.owner_user_id == node.created_by_id,
+        DeviceConfig.workspace_id == auth.workspace_id,
+    )
+    if not node.is_shared:
+        return and_(assigned, own_local)
+    cloud = and_(
+        DeviceConfig.scope == "cloud",
+        or_(DeviceConfig.workspace_id == auth.workspace_id, DeviceConfig.workspace_id.is_(None)),
+    )
+    return and_(assigned, or_(own_local, cloud))
+
+
 async def _sync_discovered_devices_to_db(
     session: AsyncSession,
     auth: AuthenticatedWorker,
@@ -294,6 +317,8 @@ async def _sync_discovered_devices_to_db(
         auth.node.capabilities_json = caps
 
     if not report.discovered_devices:
+        if auth.node:
+            await session.commit()
         return
 
     by_udid: dict[str, DiscoveredDeviceItem] = {
@@ -307,27 +332,7 @@ async def _sync_discovered_devices_to_db(
     stmt = select(DeviceConfig).where(
         DeviceConfig.provisioning_state != "pending_delete"
     )
-    if auth.node is not None:
-        from sqlalchemy import or_ as _or, and_ as _and
-
-        stmt = stmt.where(
-            _or(
-                DeviceConfig.runner_node_id == auth.node.id,
-                _and(
-                    DeviceConfig.runner_node_id.is_(None),
-                    DeviceConfig.scope == "local",
-                    DeviceConfig.owner_user_id == auth.node.created_by_id,
-                ),
-                _and(
-                    DeviceConfig.runner_node_id.is_(None),
-                    DeviceConfig.scope == "cloud",
-                    _or(
-                        DeviceConfig.workspace_id == auth.workspace_id,
-                        DeviceConfig.workspace_id.is_(None),
-                    ),
-                ),
-            )
-        )
+    stmt = stmt.where(_worker_device_visibility(auth))
 
     rows = (await session.execute(stmt)).scalars().all()
     dirty = False
@@ -370,33 +375,11 @@ async def _collect_pending_device_ops(
     auth: AuthenticatedWorker,
 ) -> list[dict[str, Any]]:
     """Return pending emulator create/delete operations assigned to this worker."""
-    from sqlalchemy import or_ as _or, and_ as _and
-
     stmt = select(DeviceConfig).where(
         DeviceConfig.provisioning_state.in_(["provisioning", "pending_delete"]),
         DeviceConfig.device_kind == "emulator",
     )
-    if auth.node is not None:
-        stmt = stmt.where(
-            _or(
-                DeviceConfig.runner_node_id == auth.node.id,
-                _and(
-                    DeviceConfig.runner_node_id.is_(None),
-                    DeviceConfig.scope == "local",
-                    DeviceConfig.owner_user_id == auth.node.created_by_id,
-                ),
-                _and(
-                    DeviceConfig.runner_node_id.is_(None),
-                    DeviceConfig.scope == "cloud",
-                    _or(
-                        DeviceConfig.workspace_id == auth.workspace_id,
-                        DeviceConfig.workspace_id.is_(None),
-                    ),
-                ),
-            )
-        )
-    else:
-        stmt = stmt.where(DeviceConfig.runner_node_id.is_(None))
+    stmt = stmt.where(_worker_device_visibility(auth))
 
     rows = (await session.execute(stmt.order_by(DeviceConfig.created_at.asc()).limit(5))).scalars().all()
     ops: list[dict[str, Any]] = []
@@ -426,16 +409,22 @@ async def _cache_and_autoseed_simulators(
     if report is None:
         return
 
+    # A paired Mac's inventory is personal, even when the computer is shared.
+    # Only the legacy host can populate the shared Redis inventory.
+    if auth.node is not None:
+        await _sync_discovered_devices_to_db(session, auth, report)
+        return
+
     report_json = report.model_dump_json()
     try:
         redis = get_redis()
-        await redis.setex("simulator:config", 300, report_json)
+        await redis.setex("host:simulator:config", 300, report_json)
         if auth.workspace_id is not None:
             await redis.setex(
-                f"simulator:config:{auth.workspace_id}", 300, report_json
+                f"host:simulator:config:{auth.workspace_id}", 300, report_json
             )
     except Exception as exc:
-        logger.debug("Redis cache for simulator:config unavailable: %s", exc)
+        logger.debug("Redis cache for host:simulator:config unavailable: %s", exc)
 
     # Resolve a valid user_id for DeviceConfig.created_by_user_id (non-nullable FK)
     creator_id: UUID | None = None
@@ -576,7 +565,10 @@ async def complete_device_op(
     session: Annotated[AsyncSession, Depends(get_async_session)],
 ) -> dict[str, Any]:
     """Worker confirms physical creation, deletion, or update of an emulator target."""
-    dc = await session.get(DeviceConfig, device_config_id)
+    dc = await session.scalar(
+        select(DeviceConfig).where(DeviceConfig.id == device_config_id, _worker_device_visibility(auth))
+        .with_for_update()
+    )
     if dc is None:
         return {"ok": True, "deleted": True}
 
@@ -611,11 +603,14 @@ class DeviceInstalledAppsUpdateIn(BaseModel):
 async def update_device_installed_apps(
     device_config_id: UUID,
     payload: DeviceInstalledAppsUpdateIn,
-    _auth: Annotated[AuthenticatedWorker, Depends(require_worker_auth)],
+    auth: Annotated[AuthenticatedWorker, Depends(require_worker_auth)],
     session: Annotated[AsyncSession, Depends(get_async_session)],
 ) -> dict[str, Any]:
     """Worker updates the live coexisting builds list on a persistent dictionary device."""
-    dc = await session.get(DeviceConfig, device_config_id)
+    dc = await session.scalar(
+        select(DeviceConfig).where(DeviceConfig.id == device_config_id, _worker_device_visibility(auth))
+        .with_for_update()
+    )
     if dc is None:
         raise HTTPException(404, "DeviceConfig not found")
     if payload.target_udid and not dc.target_udid:
@@ -677,6 +672,15 @@ async def claim_next_pending_run(
             ) from exc
 
     if auth.node is not None:
+        # Serialize claims with revocation or removal. Never claim using a stale sharing decision.
+        locked = await session.scalar(
+            select(RunnerNode)
+            .where(RunnerNode.id == auth.node.id, RunnerNode.is_active.is_(True))
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+        if locked is None:
+            raise HTTPException(403, "Computer unavailable")
         if payload:
             _apply_node_telemetry(auth.node, payload)
         else:
@@ -692,6 +696,10 @@ async def claim_next_pending_run(
     from sqlalchemy import or_ as _or, and_ as _and
 
     if auth.node is not None:
+        if not auth.node.is_shared:
+            if auth.node.created_by_id is None:
+                return None
+            stmt = stmt.where(Run.user_id == auth.node.created_by_id)
         stmt = stmt.where(
             _or(
                 Run.device_config_id.is_(None),
@@ -734,7 +742,7 @@ async def claim_next_pending_run(
     result = await session.execute(
         stmt.order_by(Run.created_at.asc())
         .limit(1)
-        .with_for_update(skip_locked=True)
+        .with_for_update(of=Run, skip_locked=True)
     )
     run = result.scalar_one_or_none()
     if run is None:
@@ -995,6 +1003,7 @@ async def claim_next_pending_run(
         device_type=run.device_type,
         os_version=run.os_version,
         app_file_path=run.app_file_path,
+        byok_selection=getattr(run, "byok_selection", None),
         install_mode=getattr(run, "install_mode", "side_by_side") or "side_by_side",
         reset_app_data=bool(getattr(run, "reset_app_data", False)),
         auth_scenario_id=(
@@ -1061,13 +1070,18 @@ async def _persist_screenshot_b64(
     except Exception:
         return None
 
-    rel_path = f"screenshots/{run_id}/{filename}"
+    from app.services.screenshot_store import safe_screenshot_filename, screenshot_relpath
+
+    safe_name = safe_screenshot_filename(filename)
+    rel_path = screenshot_relpath(run_id, filename)
+    if safe_name is None or rel_path is None:
+        return None
     try:
         screenshots_dir = (
             Path(settings.app_uploads_dir) / "screenshots" / str(run_id)
         )
         screenshots_dir.mkdir(parents=True, exist_ok=True)
-        (screenshots_dir / filename).write_bytes(png_bytes)
+        (screenshots_dir / safe_name).write_bytes(png_bytes)
     except Exception:
         pass
 
@@ -1193,7 +1207,9 @@ async def _apply_event(run, event, auth, session):
             )
         )
         screen = existing.scalar_one_or_none()
-        saved_screenshot_path = event.screenshot_path
+        from app.services.screenshot_store import accept_worker_screenshot_path
+
+        saved_screenshot_path = accept_worker_screenshot_path(run.id, event.screenshot_path)
         if event.screenshot_b64 and not saved_screenshot_path:
             saved_screenshot_path = await persist(
                 run.id,
@@ -1530,9 +1546,10 @@ async def report_simulator_config(
     return {"accepted": True, "pending_device_ops": pending_ops}
 
 
-@router.post("/knowledge-query", dependencies=[Depends(require_worker_token)])
+@router.post("/knowledge-query")
 async def worker_knowledge_query(
     payload: dict,
+    auth: Annotated[AuthenticatedWorker, Depends(require_worker_auth)],
     session: Annotated[AsyncSession, Depends(get_async_session)],
 ) -> dict:
     """Top-K similar chunks for the worker's RAG verification."""
@@ -1558,6 +1575,8 @@ async def worker_knowledge_query(
         if run is None:
             raise HTTPException(status_code=404, detail="Run not found")
         workspace_id = run.workspace_id
+        if auth.workspace_id is not None and workspace_id != auth.workspace_id:
+            raise HTTPException(status_code=403, detail="Run belongs to another workspace")
 
     if not doc_ids and workspace_id is None:
         raise HTTPException(
@@ -1589,9 +1608,21 @@ async def worker_knowledge_query(
     if doc_ids:
         from uuid import UUID as _UUID
 
-        stmt = stmt.where(
-            KnowledgeChunk.document_id.in_([_UUID(d) for d in doc_ids])
-        )
+        parsed_ids = [_UUID(d) for d in doc_ids]
+        stmt = stmt.where(KnowledgeChunk.document_id.in_(parsed_ids))
+        if auth.workspace_id is not None:
+            foreign = (
+                await session.execute(
+                    select(KnowledgeDocument.id).where(
+                        KnowledgeDocument.id.in_(parsed_ids),
+                        KnowledgeDocument.workspace_id != auth.workspace_id,
+                    )
+                )
+            ).first()
+            if foreign is not None:
+                raise HTTPException(status_code=403, detail="Document belongs to another workspace")
+    if workspace_id is None and auth.workspace_id is not None:
+        workspace_id = auth.workspace_id
     if workspace_id is not None:
         stmt = stmt.where(KnowledgeDocument.workspace_id == workspace_id)
     stmt = stmt.order_by(distance).limit(top_k)
@@ -1610,3 +1641,53 @@ async def worker_knowledge_query(
             for r in rows
         ],
     }
+
+
+@router.post("/{run_id}/byok")
+async def authorize_personal_request(
+    run_id: UUID,
+    auth: Annotated[AuthenticatedWorker, Depends(require_worker_auth)],
+    session: Annotated[AsyncSession, Depends(get_async_session)],
+):
+    """Re-evaluate the exact personal selection immediately before each request."""
+    from app.services.byok import resolve
+
+    node = auth.node
+    if not node or not node.is_active or node.current_run_id != run_id:
+        raise HTTPException(403, "Active paired node required")
+    run = await session.get(Run, run_id)
+    if (not run or not run.byok_selection or run.workspace_id != node.workspace_id
+            or run.user_id != node.created_by_id or run.status != RunStatus.RUNNING.value
+            or not (run.app_file_path or "").startswith(f"local:{node.id}:")):
+        raise HTTPException(403, "Run does not authorize BYOK")
+    selection = await resolve(session, run.user_id, run.workspace_id, "PLANNER", node=node.id)
+    if selection != run.byok_selection:
+        raise HTTPException(409, "Personal model selection changed")
+    return {"selection": selection}
+
+
+@router.get("/byok/selection/current")
+async def personal_selection(
+    auth: Annotated[AuthenticatedWorker, Depends(require_worker_auth)],
+    session: Annotated[AsyncSession, Depends(get_async_session)],
+):
+    from app.services.byok import resolve
+    if not auth.node or not auth.node.created_by_id or not auth.workspace_id:
+        raise HTTPException(403, "Personal node required")
+    return await resolve(session, auth.node.created_by_id, auth.workspace_id,
+                         "PLANNER", node=auth.node.id)
+
+
+@router.get("/byok/services/{service}")
+async def personal_service(
+    service: str,
+    auth: Annotated[AuthenticatedWorker, Depends(require_worker_auth)],
+    session: Annotated[AsyncSession, Depends(get_async_session)],
+):
+    from app.services.byok import membership, policy, require_access
+    if not auth.node or not auth.node.created_by_id or not auth.workspace_id:
+        raise HTTPException(403, "Personal node required")
+    await membership(session, auth.node.created_by_id, auth.workspace_id)
+    _, doc = await policy(session)
+    require_access(doc, auth.node.created_by_id, auth.workspace_id, service)
+    return doc.provider(service)

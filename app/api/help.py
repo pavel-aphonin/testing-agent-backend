@@ -107,6 +107,7 @@ class PromoCount(BaseModel):
     source: str
     content: str
     requests: int
+    last_request: datetime | None = None
 
 
 class AccessRequest(BaseModel):
@@ -315,12 +316,13 @@ async def request_access(
     return {"accepted": True}
 
 
-@router.get("/admin/access-requests/stats", response_model=list[PromoCount])
+@router.get("/admin/access-requests/stats", response_model=list[PromoCount], response_model_exclude_none=True)
 async def promo_stats(
     _admin: Annotated[User, Depends(require_permission("users.view"))],
     session: Annotated[AsyncSession, Depends(get_async_session)],
     start: date,
     end: date,
+    include_last: bool = False,
 ) -> list[PromoCount]:
     """Count created requests, regardless of ticket status, over inclusive UTC dates."""
     if not 0 <= (end - start).days < 366 or end == date.max:
@@ -328,7 +330,7 @@ async def promo_stats(
     source = FeedbackTicket.context["utm_source"].astext
     content = FeedbackTicket.context["utm_content"].astext
     query = (
-        select(source, content, func.count())
+        select(source, content, func.count(), func.max(FeedbackTicket.created_at))
         .where(
             FeedbackTicket.user_id.is_(None),
             FeedbackTicket.subject == ACCESS_SUBJECT,
@@ -343,8 +345,8 @@ async def promo_stats(
         .order_by(source, content)
     )
     return [
-        PromoCount(source=platform, content=creative, requests=count)
-        for platform, creative, count in await session.execute(query)
+        PromoCount(source=platform, content=creative, requests=count, last_request=last if include_last else None)
+        for platform, creative, count, last in await session.execute(query)
     ]
 
 

@@ -18,7 +18,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from fastapi.responses import FileResponse, RedirectResponse
-from sqlalchemy import or_, select, update
+from sqlalchemy import func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.users import current_active_user, require_permission
@@ -26,6 +26,7 @@ from app.config import settings
 from app.services import local_demo
 from app.db import get_async_session
 from app.models.device_config import DeviceConfig
+from app.models.defect import DefectModel
 from app.models.run import Edge, Run, RunStatus, Screen
 from app.models.runner_node import RunnerNode
 from app.models.user import User
@@ -226,7 +227,18 @@ async def list_runs(
     stmt = stmt.order_by(primary_order, Run.created_at.desc(), Run.id.desc())
 
     rows, total = await paginate_query(session, stmt, page, per_page)
-    return make_envelope(rows, total, page, per_page)
+    # Only count defects for the already authorized page, in one round trip.
+    items = [RunRead.model_validate(row) for row in rows]
+    if items:
+        result = await session.execute(
+            select(DefectModel.run_id, func.count())
+            .where(DefectModel.run_id.in_([item.id for item in items]))
+            .group_by(DefectModel.run_id)
+        )
+        counts = dict(result.all())
+        for item in items:
+            item.defect_count = counts.get(item.id, 0)
+    return make_envelope(items, total, page, per_page)
 
 
 @router.post(
@@ -303,6 +315,8 @@ async def create_run_v2(
     install_mode = payload.install_mode or "side_by_side"
     raw_file_id = (payload.app_file_id or "").strip()
     local = raw_file_id.startswith("local:")
+    if local and install_mode == "use_installed":
+        raise HTTPException(422, "Select an installed app or a local build, not both")
 
     resolved_bundle_id: str
     resolved_platform: str
@@ -326,6 +340,11 @@ async def create_run_v2(
             )
         if local:
             meta = await local_demo.validate_build(session, payload, user)
+            if (device_config.runner_node_id and
+                    str(device_config.runner_node_id) != raw_file_id.split(":")[1]):
+                raise HTTPException(422, "Choose a device connected to the selected Mac")
+            if device_config.workspace_id and device_config.workspace_id != payload.workspace_id:
+                raise HTTPException(403, "Device is in another workspace")
             await local_demo.expire(session, limit=5)
         else:
             meta = await load_upload_meta(raw_file_id)
@@ -420,6 +439,11 @@ async def create_run_v2(
         pbt_enabled=payload.pbt_enabled,
         workspace_id=payload.workspace_id,
     )
+    if payload.byok_consent:
+        from app.services.byok import approve_demo
+        run.byok_selection = await approve_demo(session, user, payload)
+    elif any((payload.byok_connection, payload.byok_generation, payload.byok_model)):
+        raise HTTPException(422, "Explicit consent is required")
     if local:
         await local_demo.reserve(session, user.id)
     session.add(run)
@@ -544,10 +568,14 @@ async def get_edge_screenshot(
         raise HTTPException(status_code=404, detail="Скриншот не был сохранён")
     if run.demo_sequence is not None:
         return await local_demo.preview_response(session, run.id, rel_path)
+    from app.services.screenshot_store import blob_url_allowed, resolve_screenshot_file
+
     if rel_path.startswith(("http://", "https://")):
+        if not blob_url_allowed(rel_path):
+            raise HTTPException(status_code=404, detail="Скриншот не найден")
         return RedirectResponse(url=rel_path, status_code=status.HTTP_307_TEMPORARY_REDIRECT)
-    file_path = Path(settings.app_uploads_dir) / rel_path
-    if not file_path.exists():
+    file_path = resolve_screenshot_file(settings.app_uploads_dir, run_id, rel_path)
+    if file_path is None or not file_path.exists():
         raise HTTPException(status_code=404, detail="Файл скриншота отсутствует")
     return FileResponse(file_path, media_type="image/png")
 
@@ -873,14 +901,18 @@ async def get_screen_screenshot(
 
     if run.demo_sequence is not None:
         return await local_demo.preview_response(session, run.id, screen.screenshot_path)
+    from app.services.screenshot_store import blob_url_allowed, resolve_screenshot_file
+
     if screen.screenshot_path.startswith(("http://", "https://")):
+        if not blob_url_allowed(screen.screenshot_path):
+            raise HTTPException(status_code=404, detail="Скриншот не найден")
         return RedirectResponse(
             url=screen.screenshot_path,
             status_code=status.HTTP_307_TEMPORARY_REDIRECT,
         )
 
-    file_path = Path(settings.app_uploads_dir) / screen.screenshot_path
-    if not file_path.exists():
+    file_path = resolve_screenshot_file(settings.app_uploads_dir, run_id, screen.screenshot_path)
+    if file_path is None or not file_path.exists():
         raise HTTPException(status_code=404, detail="Файл скриншота отсутствует")
 
     return FileResponse(file_path, media_type="image/png")

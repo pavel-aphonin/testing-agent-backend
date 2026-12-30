@@ -9,7 +9,7 @@ The extension system supports two execution models:
    registry and call it in-process. No webhook_url needed.
 
 Built-ins are trusted code we ship; they have direct API access so we
-can implement tight integrations (Jira, AlfaGen) without running user
+can implement tight integrations (Jira, GenAI) without running user
 Python in the backend.
 
 Each handler receives the installation row and the event payload.
@@ -19,6 +19,8 @@ from __future__ import annotations
 
 import json
 import logging
+import os
+import re
 from typing import Any, Awaitable, Callable
 
 import httpx
@@ -120,15 +122,15 @@ def _build_description(payload: dict) -> str:
     return "\n".join(parts)
 
 
-# ── AlfaGen Sandbox ──────────────────────────────────────────────────────────
+# ── GenAI Sandbox ──────────────────────────────────────────────────────────
 #
-# AlfaGen Sandbox is a corporate OpenAI-compatible LLM service. We proxy
+# GenAI Sandbox is a corporate OpenAI-compatible LLM service. We proxy
 # chat completions, file upload, and tokenization through our backend so
 # the installation's token never leaves the server.
 #
 # Headers required on every request:
 #   Authorization: Bearer <uuid-token>
-#   systemId:      sanduser
+#   systemId:      configured identifier
 #   messageId:     <uuid per request>
 #
 # Base paths:
@@ -141,16 +143,16 @@ def _build_description(payload: dict) -> str:
 # ─────────────────────────────────────────────────────────────────────────────
 
 
-def _alfagen_headers(settings: dict) -> dict[str, str]:
+def _genai_headers(settings: dict) -> dict[str, str]:
     import uuid as _uuid
     return {
         "Authorization": f"Bearer {settings.get('api_token') or ''}",
-        "systemId": settings.get("system_id") or "sanduser",
+        "systemId": settings.get("system_id") or "markov",
         "messageId": str(_uuid.uuid4()),
     }
 
 
-async def alfagen_chat(
+async def genai_chat(
     settings: dict,
     *,
     messages: list[dict],
@@ -161,7 +163,7 @@ async def alfagen_chat(
     the parsed JSON response unchanged."""
     url = (settings.get("api_url") or "").rstrip("/")
     if not url or not settings.get("api_token"):
-        raise RuntimeError("AlfaGen: не заполнены api_url / api_token")
+        raise RuntimeError("GenAI: не заполнены api_url / api_token")
 
     body = {
         "model": model or settings.get("default_model") or "Qwen/QwQ-32B",
@@ -172,18 +174,18 @@ async def alfagen_chat(
     async with httpx.AsyncClient(timeout=60.0) as client:
         r = await client.post(
             f"{url}/internal/llm/v1/chat/completions",
-            headers={**_alfagen_headers(settings), "Content-Type": "application/json"},
+            headers={**_genai_headers(settings), "Content-Type": "application/json"},
             json=body,
         )
     if r.status_code >= 400:
-        raise RuntimeError(f"AlfaGen {r.status_code}: {r.text[:500]}")
+        raise RuntimeError(f"GenAI {r.status_code}: {r.text[:500]}")
     return r.json()
 
 
-async def alfagen_enrich_defect(installation: AppInstallation, payload: dict) -> None:
-    """On defect.created, ask AlfaGen to rewrite the description to a
+async def genai_enrich_defect(installation: AppInstallation, payload: dict) -> None:
+    """On defect.created, ask GenAI to rewrite the description to a
     QA standard (steps / expected / actual). Writes the result to the
-    defect's ``llm_analysis_json.alfagen_enriched`` field.
+    defect's ``llm_analysis_json.genai_enriched`` field.
 
     Gated by the ``enable_defect_enrichment`` setting and the
     ``auto_enrich_priorities`` list.
@@ -210,7 +212,7 @@ async def alfagen_enrich_defect(installation: AppInstallation, payload: dict) ->
     )
 
     try:
-        resp = await alfagen_chat(
+        resp = await genai_chat(
             s,
             messages=[
                 {"role": "system", "content": system_prompt},
@@ -219,7 +221,7 @@ async def alfagen_enrich_defect(installation: AppInstallation, payload: dict) ->
         )
         enriched = (resp.get("choices") or [{}])[0].get("message", {}).get("content") or ""
     except Exception as exc:  # noqa: BLE001
-        logger.warning("AlfaGen enrichment failed for %s: %s", payload.get("defect_id"), exc)
+        logger.warning("GenAI enrichment failed for %s: %s", payload.get("defect_id"), exc)
         return
 
     # Persist to the defect row
@@ -234,7 +236,7 @@ async def alfagen_enrich_defect(installation: AppInstallation, payload: dict) ->
             if defect is None:
                 return
             data = dict(defect.llm_analysis_json or {})
-            data["alfagen_enriched"] = {
+            data["genai_enriched"] = {
                 "text": enriched,
                 "model": s.get("default_model"),
                 "enriched_at_installation": str(installation.id),
@@ -242,19 +244,29 @@ async def alfagen_enrich_defect(installation: AppInstallation, payload: dict) ->
             defect.llm_analysis_json = data
             await session.commit()
             logger.info(
-                "AlfaGen enriched defect %s (%d chars)",
+                "GenAI enriched defect %s (%d chars)",
                 payload.get("defect_id"), len(enriched),
             )
     except Exception:  # noqa: BLE001
-        logger.exception("Writing AlfaGen enrichment to DB failed")
+        logger.exception("Writing GenAI enrichment to DB failed")
 
 
 # ── Registry ─────────────────────────────────────────────────────────────────
 
 BUILTINS: dict[str, HandlerFn] = {
     "jira.create_issue": jira_create_issue,
-    "alfagen.enrich_defect": alfagen_enrich_defect,
+    "genai.enrich_defect": genai_enrich_defect,
 }
+
+# A previously installed iframe can still reference its original API namespace.
+# Enable a single operator-supplied alias only while upgrading existing bundles.
+previous_genai_namespace = os.environ.get("GENAI_PREVIOUS_NAMESPACE", "").strip()
+if previous_genai_namespace:
+    if previous_genai_namespace in {"jira", "genai"} or not re.fullmatch(
+        r"[a-z][a-z0-9_-]{0,47}", previous_genai_namespace
+    ):
+        raise ValueError("Invalid GENAI_PREVIOUS_NAMESPACE")
+    BUILTINS[f"{previous_genai_namespace}.enrich_defect"] = genai_enrich_defect
 
 
 async def dispatch_builtin(name: str, installation: AppInstallation, payload: dict) -> None:

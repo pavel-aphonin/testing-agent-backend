@@ -40,10 +40,18 @@ async def list_test_data(
     by passing its id.
     """
     from app.auth.users import require_workspace_membership
+    from app.services.access_scope import visible_workspace_ids, workspace_filter
     await require_workspace_membership(session, user, workspace_id)
     q = select(TestData)
     if workspace_id is not None:
         q = q.where(TestData.workspace_id == workspace_id)
+    else:
+        allowed = await visible_workspace_ids(session, user)
+        scope = workspace_filter(
+            TestData.workspace_id, TestData.created_by_user_id, user.id, allowed
+        )
+        if scope is not None:
+            q = q.where(scope)
     q = q.order_by(TestData.category, TestData.key)
     result = await session.execute(q)
     return list(result.scalars().all())

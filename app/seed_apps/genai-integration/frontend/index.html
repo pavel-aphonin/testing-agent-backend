@@ -2,15 +2,15 @@
 <html lang="ru">
 <head>
 <meta charset="utf-8">
-<title>AlfaGen Sandbox</title>
+<title>GenAI Sandbox</title>
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <style>
   :root{
     --bg:#fafafa; --card:#fff; --border:#ececec; --border-strong:#d9d9d9;
-    --muted:#8c8c8c; --text:#1f1f1f; --subtle:#595959;
-    --brand:#EE3424; --brand-soft:#fff3f3; --brand-ink:#a8241a;
+    --muted:#62697a; --text:#1f1f1f; --subtle:#595959;
+    --brand:#b93423; --brand-soft:#fff3f3; --brand-ink:#a8241a;
     --ok:#52c41a; --warn:#faad14; --err:#cf1322;
-    --radius:10px; --radius-sm:6px;
+    --radius:14px; --radius-sm:9px;
     --shadow:0 1px 2px rgba(0,0,0,.04), 0 2px 8px rgba(0,0,0,.05);
     --shadow-lg:0 4px 24px rgba(0,0,0,.08);
   }
@@ -41,7 +41,7 @@
   button.icon:hover{background:#f0f0f0; color:var(--text)}
   input, textarea, select{
     font:inherit; border:1px solid var(--border-strong); padding:8px 12px;
-    border-radius:var(--radius-sm); background:#fff; outline:none; color:var(--text);
+    border-radius:var(--radius-sm); background:var(--card); outline:none; color:var(--text);
     transition:.15s; width:100%;
   }
   input:focus, textarea:focus, select:focus{border-color:var(--brand); box-shadow:0 0 0 3px rgba(238,52,36,.1)}
@@ -50,7 +50,7 @@
   /* ── App layout ─────────────────────────────────────────────────── */
   .app{display:grid; grid-template-columns:260px 1fr; height:100vh}
   .sidebar{
-    background:#fff; border-right:1px solid var(--border);
+    background:var(--card); border-right:1px solid var(--border);
     display:flex; flex-direction:column; min-width:0;
   }
   .sidebar-header{
@@ -104,7 +104,7 @@
   /* ── Main pane ──────────────────────────────────────────────────── */
   .main{display:flex; flex-direction:column; min-width:0; min-height:0}
   .topbar{
-    padding:12px 24px; border-bottom:1px solid var(--border); background:#fff;
+    padding:12px 24px; border-bottom:1px solid var(--border); background:var(--card);
     display:flex; align-items:center; gap:12px; justify-content:space-between;
   }
   .topbar-title{font-size:15px; font-weight:500; color:var(--text); min-width:0;
@@ -139,7 +139,7 @@
   }
   .suggestion{
     padding:12px 14px; border:1px solid var(--border); border-radius:var(--radius);
-    background:#fff; cursor:pointer; transition:.15s;
+    background:var(--card); cursor:pointer; transition:.15s;
   }
   .suggestion:hover{border-color:var(--brand); background:var(--brand-soft)}
   .suggestion strong{display:block; font-size:13px; color:var(--text); margin-bottom:2px}
@@ -180,12 +180,12 @@
   @keyframes blink{0%,80%,100%{opacity:.3}40%{opacity:1}}
 
   /* ── Composer ───────────────────────────────────────────────────── */
-  .composer{border-top:1px solid var(--border); background:#fff; padding:16px 24px}
+  .composer{border-top:1px solid var(--border); background:var(--card); padding:16px 24px}
   .composer-inner{max-width:820px; margin:0 auto}
   .composer-box{
     border:1px solid var(--border-strong); border-radius:var(--radius);
     padding:10px 12px; display:flex; gap:8px; align-items:flex-end;
-    background:#fff; transition:.15s;
+    background:var(--card); transition:.15s;
   }
   .composer-box:focus-within{border-color:var(--brand); box-shadow:0 0 0 3px rgba(238,52,36,.1)}
   .composer-box textarea{
@@ -209,7 +209,7 @@
   .file-row{
     display:grid; grid-template-columns:auto 1fr auto auto; gap:12px;
     align-items:center; padding:12px 14px; border:1px solid var(--border);
-    border-radius:var(--radius); background:#fff; margin-bottom:8px;
+    border-radius:var(--radius); background:var(--card); margin-bottom:8px;
   }
   .file-icon{
     width:36px; height:36px; border-radius:8px; background:#f0f5ff;
@@ -225,7 +225,7 @@
 
   .dropzone{
     border:2px dashed var(--border-strong); border-radius:var(--radius);
-    padding:32px; text-align:center; background:#fff; cursor:pointer;
+    padding:32px; text-align:center; background:var(--card); cursor:pointer;
     transition:.15s; margin-bottom:20px;
   }
   .dropzone:hover, .dropzone.drag{border-color:var(--brand); background:var(--brand-soft)}
@@ -235,7 +235,7 @@
   /* ── Models panel ───────────────────────────────────────────────── */
   .model-card{
     border:1px solid var(--border); border-radius:var(--radius);
-    padding:16px 18px; background:#fff; margin-bottom:10px;
+    padding:16px 18px; background:var(--card); margin-bottom:10px;
   }
   .model-card-head{display:flex; justify-content:space-between; align-items:flex-start; gap:12px; margin-bottom:6px}
   .model-name{font-weight:600; font-size:14.5px}
@@ -251,36 +251,127 @@
   *::-webkit-scrollbar-thumb:hover{background:#bfbfbf}
 
   .hidden{display:none !important}
+  :root[data-theme="dark"]{
+    color-scheme:dark;
+    --bg:#151517; --card:#1e1e21; --border:#333337; --border-strong:#47474d;
+    --muted:#aaabb3; --text:#f5f5f7; --subtle:#d2d2d7; --brand:#ff9281;
+    --brand-soft:#3e2525; --brand-ink:#9d2818;
+  }
+  .app{grid-template-columns:minmax(180px,24%) 1fr; padding:14px; gap:14px}
+  .main{background:var(--card);border-radius:var(--radius);overflow:hidden}
+  .sidebar{background:none;border:0;min-height:0;overflow:auto}
+  .sidebar-header{padding:10px 12px;border:0}
+  .new-chat-btn,.nav-item,.chat-item{border:1px solid var(--border);border-radius:var(--radius-sm);
+    background:var(--card);width:100%;margin:0 0 8px;min-height:38px;text-align:left}
+  .chat-list,.sidebar-nav{padding:0;border:0}
+  .chat-list{flex:1 0 44px}
+  .nav-item.active,.chat-item.active,.chat-item:hover,.nav-item:hover,.icon:hover,.ghost:hover{
+    background:var(--brand-soft);color:var(--text)}
+  .new-chat-btn,.new-chat-btn:hover,button.primary,.msg.assistant .msg-avatar{background:#b93423;color:white;border-color:transparent}
+  button.primary:disabled{background:var(--border-strong);color:var(--muted)}
+  .msg-content code,.msg-content pre,.composer-box,.composer-box textarea{background:var(--bg)}
+  .msg.user{justify-content:flex-end}
+  .msg.user .msg-body{flex:0 1 auto;max-width:85%;padding:10px 16px;border-radius:14px;background:#e3efff;color:#15253f}
+  :root[data-theme="dark"] .msg.user .msg-body{background:#233958;color:#dfeeff}
+  .msg.user .msg-avatar,.msg.user .msg-role{display:none}
+  .msg-content{overflow-wrap:anywhere}
+  .model-picker,.model-picker select,.file-meta{min-width:0}
+  .model-picker select{max-width:210px}
+  .model-picker .conn-pill{white-space:nowrap}
+  .file-meta strong,.attachment-chip{overflow-wrap:anywhere}
+  .panel,.messages,.chat-list{scrollbar-width:thin}
+  .demo-badge{margin:4px 0 12px}
+  :focus-visible{outline:2px solid var(--brand);outline-offset:2px}
+  .chat-item span:last-child{min-width:0;overflow:hidden;text-overflow:ellipsis}
+  .staged-files:empty{display:none}
+  .main:has(#view-models:not(.hidden)) .composer{display:none}
+  .main:has(#view-files:not(.hidden)) .staged-files{display:none}
+  :root[data-theme="dark"] .conn-pill.ok{background:#1d3527;color:#a4edb5}
+  @media(min-width:721px){
+    :root{--bg:#f4f5f9;--brand:#cd2416;--border:#dedfe3}
+    :root[data-theme="dark"]{--bg:#232429;--card:#18181b;--brand:#de3120;--border:#393a3e}
+    .app{padding:16px;gap:24px;grid-template-columns:minmax(180px,22.4%) minmax(0,1fr)}
+    .sidebar{padding-left:9px}
+    .sidebar-header{font-size:18px;padding:12px 0 22px}
+    .new-chat-btn,.chat-item,.nav-item{min-height:40px;justify-content:center;font-size:14px;margin-bottom:16px}
+    .new-chat-btn,.new-chat-btn:hover,button.primary{background:var(--brand)}
+    .nav-item:last-child{margin-bottom:0}
+    .chat-list{flex:1 0 52px}
+    .main{border-radius:12px}
+    .topbar{padding:22px 26px 12px;border:0}
+    .topbar-title{font-size:17px}
+    .messages{padding:16px 30px}
+    .msg.user .msg-body{background:#dceaff;color:#23508f;width:72%;border-radius:10px}
+    .msg.user .msg-content:before{content:"ⓘ";float:left;margin-right:12px}
+    .msg.assistant .msg-body{font-size:16px}
+    .composer{padding:14px 28px 22px;border:0}
+    .composer-box{border-radius:10px;padding:5px 8px;align-items:center;margin-right:86px;position:relative}
+    .composer-actions{order:-1}
+    #send-btn{position:absolute;left:calc(100% + 19px);bottom:2px;width:67px;height:40px}
+    .composer-box textarea{min-width:0}
+    #view-files:has(.file-row:only-child){padding:26px;display:flex;flex-direction:column}
+    #view-files:has(.file-row:only-child) .panel-title{font-size:17px}
+    #view-files:has(.file-row:only-child) .panel-sub{margin:6px 0}
+    #view-files:has(.file-row:only-child) #file-list{margin:auto 0}
+    #view-files:has(.file-row:only-child) .dropzone{display:none}
+    .file-row:only-child{display:flex;flex-direction:column;position:relative;border:0;text-align:center;margin:0 auto;max-width:500px}
+    .file-row:only-child .file-icon{background:none;color:#4274b7}
+    :root[data-theme="dark"] .file-row:only-child .file-icon{color:#9ebdff}
+    .file-row:only-child .file-meta strong{font-size:17px;font-weight:500;margin-bottom:5px}
+    .file-row:only-child .file-progress{width:min(100%,420px)}
+    .file-row:only-child .progress-bar{height:7px;border-radius:4px;background:var(--bg)}
+    .file-row:only-child button{position:absolute;top:10px;right:0}
+  }
+  @media(max-width:720px){
+    .app{display:flex;flex-direction:column;gap:6px;padding:6px}
+    .sidebar{display:flex;flex-flow:row wrap;align-items:center;overflow:visible;gap:4px}
+    .sidebar-header,.nav-icon,.topbar-title,.composer-foot span:last-child{display:none}
+    .chat-list{display:flex;flex:1 0 100%;order:1;gap:6px;overflow:auto;max-width:100%;min-width:0}
+    .chat-list:has(.chat-item:only-child){display:none}
+    .chat-item{flex:0 0 auto;width:auto;max-width:180px;margin:0;min-height:34px;font-size:12px}
+    .new-chat-btn,.nav-item{width:auto;flex:1 1 auto;justify-content:center;padding:6px 8px;margin:0;font-size:12px;min-height:36px}
+    .sidebar-nav{display:contents}
+    .demo-badge{order:2;width:100%;margin:0;padding:5px 8px}
+    .main{flex:1}
+    .composer,.panel,.messages,.topbar{padding:10px}
+    .model-picker{width:100%}
+    .model-picker select{flex:1}
+    .suggestions{grid-template-columns:1fr}
+    .model-card-head{flex-wrap:wrap}
+    .file-row{grid-template-columns:auto minmax(0,1fr) auto}
+    .file-progress{grid-column:1/-1;grid-row:2;width:100%}
+    .file-progress{max-width:100%}
+    .msg-welcome{padding:0;margin:8px auto}
+    .composer-box{padding:6px}
+    .composer-box textarea{min-width:0;font-size:16px}
+  }
+  @media(prefers-reduced-motion:reduce){
+    *,*::before,*::after{animation:none!important;transition:none!important;scroll-behavior:auto!important}
+  }
 </style>
 </head>
 <body>
 <div class="app">
   <!-- ═══ Sidebar ═══ -->
   <aside class="sidebar">
-    <div class="sidebar-header">
-      <div class="logo">A</div>
-      <div>
-        <div class="brand-name">AlfaGen</div>
-        <div class="brand-sub">Sandbox</div>
-      </div>
+    <div class="sidebar-header"><strong data-en="Conversations">Диалоги</strong></div>
+    <div id="demo-badge" class="demo-badge" data-en="Demo mode. Connect a model service in the app settings for live replies.">
+      Демонстрационный режим. Для ответов модели подключите сервис в настройках интеграции.
     </div>
-    <div id="demo-badge" class="demo-badge">
-      Работает в демо-режиме на локальных моках. Когда придут доступы к Sandbox API — подставится реальный ключ и всё начнёт работать без правок.
-    </div>
-    <button class="new-chat-btn" onclick="AlfaGen.newChat()">
-      <span>＋</span><span>Новый чат</span>
+    <button class="new-chat-btn" onclick="GenAI.newChat()">
+      <span>＋</span><span data-en="New conversation">Новый диалог</span>
     </button>
     <div class="chat-list" id="chat-list"></div>
     <div class="sidebar-nav">
-      <div class="nav-item active" data-view="chat" onclick="AlfaGen.showView('chat')">
-        <span class="nav-icon">💬</span><span>Чат</span>
-      </div>
-      <div class="nav-item" data-view="files" onclick="AlfaGen.showView('files')">
-        <span class="nav-icon">📎</span><span>Файлы и RAG</span>
-      </div>
-      <div class="nav-item" data-view="models" onclick="AlfaGen.showView('models')">
-        <span class="nav-icon">🧠</span><span>Модели</span>
-      </div>
+      <button class="nav-item active" data-view="chat" onclick="GenAI.showView('chat')">
+        <span data-en="Chat">Чат</span>
+      </button>
+      <button class="nav-item" data-view="files" onclick="GenAI.showView('files')">
+        <span data-en="Documents">Документы</span>
+      </button>
+      <button class="nav-item" data-view="models" onclick="GenAI.showView('models')">
+        <span data-en="Models">Модели</span>
+      </button>
     </div>
   </aside>
 
@@ -292,78 +383,117 @@
         <div class="topbar-title" id="chat-title">Новый чат</div>
         <div class="model-picker">
           <span class="conn-pill" id="conn-pill"><span class="dot"></span><span id="conn-text">—</span></span>
-          <select id="model-select" onchange="AlfaGen.setModel(this.value)"></select>
+          <select id="model-select" onchange="GenAI.setModel(this.value)"></select>
         </div>
       </div>
       <div class="messages" id="messages"></div>
-      <div class="composer">
-        <div class="composer-inner">
-          <div class="staged-files" id="staged-files"></div>
-          <div class="composer-box">
-            <textarea id="composer-input" rows="1"
-              placeholder="Спросите что-нибудь…"
-              oninput="AlfaGen.autosize(this)"
-              onkeydown="AlfaGen.onKey(event)"></textarea>
-            <div class="composer-actions">
-              <button class="icon" onclick="AlfaGen.attachClick()" title="Прикрепить файл">📎</button>
-              <button class="primary" id="send-btn" onclick="AlfaGen.send()" disabled>→</button>
-            </div>
-          </div>
-          <div class="composer-foot">
-            <span id="context-note">Прикреплённых файлов нет</span>
-            <span><code>Enter</code> — отправить, <code>Shift</code>+<code>Enter</code> — перенос строки</span>
-          </div>
-        </div>
-      </div>
     </div>
 
     <!-- FILES VIEW -->
     <div id="view-files" class="panel hidden">
-      <h2 class="panel-title">Файлы и RAG</h2>
-      <p class="panel-sub">Загружайте PDF, DOCX, TXT. Загруженные файлы можно прикрепить к сообщению — модель будет отвечать с опорой на их содержимое.</p>
-      <div class="dropzone" id="dropzone" onclick="AlfaGen.attachClick()">
-        <strong>Перетащите сюда файл или нажмите для выбора</strong>
-        <span>PDF, DOCX, TXT · до 20 МБ · обрабатывается 10–40 секунд</span>
-      </div>
-      <div id="file-list"></div>
+      <h2 class="panel-title" data-en="Documents">Документы</h2>
+      <p class="panel-sub" data-en="Document preview. File contents stay on this device and are not sent to the model.">Предпросмотр документа. Содержимое файла остаётся на устройстве и не отправляется модели.</p>
+      <button style="width:100%" class="dropzone" id="dropzone" onclick="GenAI.attachClick()">
+        <strong data-en="Choose a file or drag it here">Выберите файл или перетащите его сюда</strong>
+        <span data-en="PDF, DOCX, TXT · Up to 20 MB">PDF, DOCX, TXT · До 20 МБ</span>
+      </button>
+      <div id="file-list" aria-live="polite"></div>
     </div>
 
     <!-- MODELS VIEW -->
     <div id="view-models" class="panel hidden">
-      <h2 class="panel-title">Доступные модели</h2>
-      <p class="panel-sub">Из каталога AlfaGen Sandbox. Модель, выбранная здесь или в чате, используется по умолчанию для этого пространства.</p>
+      <h2 class="panel-title" data-en="Available models">Доступные модели</h2>
+      <p class="panel-sub" data-en="Choose a model from the menu above your conversation.">Выберите модель в меню над диалогом.</p>
       <div id="model-list"></div>
     </div>
+      <div class="composer">
+        <div class="composer-inner">
+          <div class="staged-files" id="staged-files"></div>
+          <label for="composer-input" data-en="Message">Сообщение</label>
+          <div class="composer-box" style="margin-top:6px">
+            <textarea id="composer-input" rows="1"
+              placeholder="Спросите о результатах запуска"
+              oninput="GenAI.autosize(this)"
+              onkeydown="GenAI.onKey(event)"></textarea>
+            <div class="composer-actions">
+              <button class="icon" onclick="GenAI.attachClick()" title="Прикрепить файл"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-linecap="round" aria-hidden="true"><path d="M8 4 3 9a3.5 3.5 0 0 0 5 5l6-6a4.5 4.5 0 1 0-6.4-6.4L2 7.2M11.5 4.5 5.6 10.4a1 1 0 0 0 1.4 1.4l5-5"/></svg></button>
+              <button class="primary" id="send-btn" onclick="GenAI.send()" disabled><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-linejoin="round" aria-hidden="true"><path d="M2 1.5 14.5 8 2 14.5 4 8 2 1.5ZM4 8h5"/></svg></button>
+            </div>
+          </div>
+          <div class="composer-foot">
+            <span id="context-note">Прикреплённых файлов нет</span>
+            <span data-en="Enter to send · Shift + Enter for a new line">Enter для отправки · Shift + Enter для переноса строки</span>
+          </div>
+        </div>
+      </div>
   </main>
 </div>
 
 <input type="file" id="file-picker" style="display:none"
   accept=".pdf,.doc,.docx,.txt,.md"
-  onchange="AlfaGen.onFilePicked(this)">
+  onchange="GenAI.onFilePicked(this)">
 
 <script>
 // ────────────────────────────────────────────────────────────────────
-// AlfaGen Sandbox frontend.
+// GenAI Sandbox frontend.
 //
-// Talks to the Markov backend's AlfaGen proxy endpoints. When those are
+// Talks to the Markov backend's GenAI proxy endpoints. When those are
 // unreachable (demo setups with no real Sandbox access) we transparently
 // fall back to canned mocks — so the demo stays alive without pretending
 // the data is real (we show the yellow "демо-режим" badge in the corner).
 // ────────────────────────────────────────────────────────────────────
 
-const AlfaGen = (() => {
-  let api = "";           // Markov backend base — filled by bootstrap
-  let token = "";         // installation token — filled by bootstrap
-  let installationId = ""; // needed for routing proxy calls
-  let workspaceId = "";
+const GenAI = (() => {
+  let ready = false;
   let demoMode = true;    // flipped to false when real proxy pings ok
   let models = [];
   let currentModel = "";
   let chats = [];         // { id, title, messages:[{role, content, attachments?}] }
   let currentChatId = null;
-  let stagedFiles = [];   // { id, name, size, progress, done, chunks }
+  let stagedFiles = [];   // { id, name, size, progress, done, reader, error }
   let sending = false;
   let currentView = "chat";
+  let english = false;
+  const tr = (ru, en) => english ? en : ru;
+  // A separate port for each reply keeps simultaneous conversations isolated.
+  function request(operation, body) {
+    return new Promise((resolve, reject) => {
+      const { port1, port2 } = new MessageChannel();
+      const timer = setTimeout(() => {
+        port1.close();
+        reject(new Error("Service timeout"));
+      }, operation === "ping" ? 18000 : 125000);
+      port1.onmessage = ({data}) => {
+        clearTimeout(timer);
+        port1.close();
+        if (data?.ok) resolve(data.data);
+        else reject(new Error("Service unavailable"));
+      };
+      window.parent.postMessage({type:"markov.genai", operation, body}, "*", [port2]);
+    });
+  }
+
+  function updateAppearance({theme, language}){
+    english = language === "en";
+    document.documentElement.lang = english ? "en" : "ru";
+    document.documentElement.dataset.theme = theme === "dark" ? "dark" : "light";
+    document.querySelectorAll("[data-en]").forEach(el => {
+      if (!el.dataset.ru) el.dataset.ru = el.textContent.trim();
+      el.textContent = tr(el.dataset.ru, el.dataset.en);
+    });
+    document.getElementById("composer-input").placeholder = tr("Спросите о результатах запуска", "Ask about the run results");
+    document.getElementById("send-btn").setAttribute("aria-label", tr("Отправить", "Send"));
+    document.getElementById("model-select").setAttribute("aria-label", tr("Модель", "Model"));
+    document.querySelector(".composer button.icon").title = tr("Предпросмотр файла", "Preview file");
+    document.getElementById("conn-text").textContent = demoMode ? tr("Демо", "Demo") : tr("Подключено", "Connected");
+    chats.forEach(chat => { if (!chat.messages.length) chat.title = tr("Новый диалог", "New conversation"); });
+    document.getElementById("chat-title").textContent = getCurrentChat()?.title || "";
+    renderChatList();
+    renderMessages();
+    renderModels();
+    renderFiles();
+    renderStaged();
+  }
 
   // ── Canned data for demo mode ────────────────────────────────────
   const DEMO_MODELS = [
@@ -389,12 +519,8 @@ const AlfaGen = (() => {
 
   const CANNED_REPLIES = {
     "доступ": (
-      "Чтобы получить доступ к AlfaGen Sandbox:\n\n" +
-      "1. Напишите на **EYanovskaya@alfabank.ru**\n" +
-      "2. Укажите: ФИО, почту, команду, краткое описание задачи\n" +
-      "3. Токен в формате UUID приходит за 1–2 рабочих дня\n\n" +
-      "Обратите внимание: Sandbox доступен только из VPN или VDI " +
-      "и имеет лимит **0.2 запроса в секунду**. Срок действия — 3 месяца."
+      "Запросите у администратора сервиса адрес API, ключ и идентификатор системы. " +
+      "Укажите их в настройках интеграции. Не вставляйте ключ в чат."
     ),
     "модель": (
       "Короткая шпаргалка по выбору:\n\n" +
@@ -426,10 +552,10 @@ const AlfaGen = (() => {
       "тест-планов. Модель видит текст, таблицы и структуру заголовков."
     ),
     "default": (
-      "Привет! Я — AlfaGen, корпоративный ассистент на базе LLM-моделей Alibaba, Meta и OpenAI-совместимых. Я умею:\n\n" +
+      "Привет! Я — GenAI, корпоративный ассистент на базе LLM-моделей Alibaba, Meta и OpenAI-совместимых. Я умею:\n\n" +
       "- Отвечать на вопросы по тестированию, QA-процессам, API\n" +
       "- Разбирать и переоформлять дефекты по ГОСТ\n" +
-      "- Анализировать результаты запусков агента (см. вкладку «Анализ через AlfaGen» на странице запуска)\n" +
+      "- Анализировать результаты запусков агента (см. вкладку «Анализ через GenAI» на странице запуска)\n" +
       "- Работать с вашими документами через RAG\n\n" +
       "О чём хотите поговорить?"
     ),
@@ -437,7 +563,16 @@ const AlfaGen = (() => {
 
   function pickReply(prompt){
     const p = prompt.toLowerCase();
-    if(/доступ|токен|ключ|uuid|eyanovskaya/.test(p)) return CANNED_REPLIES["доступ"];
+    if (/отч[её]т|прогон|повторно|run report|check again/i.test(p))
+      return tr("Демо · В примере 7 экранов и 27 действий. Повторно проверьте переходы, на которых прервался сценарий.",
+        "Demo · The sample run covers 7 screens and 27 actions. Recheck the transitions where the scenario stopped.");
+    if (english) {
+      if (/access|token/.test(p)) return "Request an API token from the service administrator. Add it in the app settings.";
+      if (/model|screenshot/.test(p)) return "For screenshots, choose a model with vision support. For logs, use a text model.";
+      if (/bug|defect/.test(p)) return "Include the steps to reproduce, the expected result and the actual result.";
+      return "This is a local demo. Connect the model service to get a live answer.";
+    }
+    if(/доступ|токен|ключ|uuid/.test(p)) return CANNED_REPLIES["доступ"];
     if(/модел|какую выбрать|qwen|llama|gpt/.test(p))   return CANNED_REPLIES["модель"];
     if(/дефект|баг|bug|гост|оформ/.test(p))            return CANNED_REPLIES["дефект"];
     if(/rag|документ|файл|pdf|docx/.test(p))           return CANNED_REPLIES["rag"];
@@ -447,16 +582,16 @@ const AlfaGen = (() => {
   // ── Bootstrap ────────────────────────────────────────────────────
   function init(){
     window.addEventListener("message", (ev) => {
+      if(ev.source !== window.parent) return;
+      if(ev.data?.type === "markov.appearance") return updateAppearance(ev.data);
       if(ev.data?.type !== "markov.bootstrap") return;
-      api = ev.data.apiBase || "";
-      token = ev.data.token || "";
-      const ctx = ev.data.context || {};
-      installationId = ctx.installation_id || "";
-      workspaceId = ctx.workspace_id || "";
+      updateAppearance(ev.data);
+      if (ready) return;
+      ready = true;
       checkConnectivity();
     });
     window.parent?.postMessage({type:"markov.ready"}, "*");
-    setTimeout(() => { if(!token) checkConnectivity(); }, 800);
+    setTimeout(() => { if(!ready) checkConnectivity(); }, 800);
     renderModels();
     renderFiles();
     newChat(true);  // start with an empty welcome chat
@@ -467,38 +602,26 @@ const AlfaGen = (() => {
     const text = document.getElementById("conn-text");
     const badge = document.getElementById("demo-badge");
     try {
-      if(!token) throw new Error("нет токена");
-      const r = await fetch(`${api}/api/apps/builtins/alfagen/ping`, {
-        headers:{Authorization:`Bearer ${token}`},
-      });
-      const j = await r.json();
-      if(j.ok){
+      if (!ready) throw new Error("No host");
+      const j = await request("ping");
+      if(j.ok && Array.isArray(j.models) && j.models.length){
         demoMode = false;
         pill.className = "conn-pill ok";
-        text.textContent = "Sandbox подключён";
+        text.textContent = tr("Подключено", "Connected");
         badge.classList.remove("show");
-        // pull real models once we're connected
-        try {
-          const mr = await fetch(`${api}/api/apps/builtins/alfagen/models`, {
-            headers:{Authorization:`Bearer ${token}`},
-          });
-          const mj = await mr.json();
-          if(Array.isArray(mj.data) && mj.data.length){
-            models = mj.data.map(m => ({
-              id:m.id, name:m.id, desc:"Реальная модель из Sandbox API",
-              tags:["real"],
-            }));
-            populateModelSelect();
-            renderModels();
-          }
-        } catch (e){}
+        models = j.models.map(item => {
+          const id = String(item.id ?? item);
+          return {id, name:id, desc:"GenAI Sandbox", tags:["API"]};
+        });
+        populateModelSelect();
+        renderModels();
         return;
       }
       throw new Error(j.detail || "ping failed");
     } catch (e){
       demoMode = true;
       pill.className = "conn-pill demo";
-      text.textContent = "Демо-режим";
+      text.textContent = tr("Демо", "Demo");
       badge.classList.add("show");
       models = DEMO_MODELS;
       populateModelSelect();
@@ -536,14 +659,14 @@ const AlfaGen = (() => {
       <div class="model-card">
         <div class="model-card-head">
           <div class="model-name">${escapeHtml(m.name)}</div>
-          <div class="model-tags">
+          <div class="model-tags" ${english && demoMode ? "hidden" : ""}>
             ${m.tags.map(t => {
               const cls = t === "vision" || t === "reasoning" ? "vision" : "";
               return `<span class="model-tag ${cls}">${escapeHtml(t)}</span>`;
             }).join("")}
           </div>
         </div>
-        <p>${escapeHtml(m.desc)}</p>
+        <p>${english && demoMode ? "Sample model for demonstration" : escapeHtml(m.desc)}</p>
       </div>
     `).join("");
   }
@@ -551,9 +674,10 @@ const AlfaGen = (() => {
   // ── Chat management ──────────────────────────────────────────────
   function newChat(isInitial){
     const id = "c" + Date.now();
-    const chat = { id, title:"Новый чат", messages:[] };
+    const chat = { id, title:tr("Новый диалог", "New conversation"), messages:[] };
     chats.unshift(chat);
     currentChatId = id;
+    showView("chat");
     renderChatList();
     renderMessages();
     document.getElementById("chat-title").textContent = chat.title;
@@ -562,6 +686,7 @@ const AlfaGen = (() => {
 
   function switchChat(id){
     currentChatId = id;
+    showView("chat");
     renderChatList();
     renderMessages();
     const c = getCurrentChat();
@@ -573,10 +698,10 @@ const AlfaGen = (() => {
   function renderChatList(){
     const el = document.getElementById("chat-list");
     el.innerHTML = chats.map(c => `
-      <div class="chat-item ${c.id === currentChatId ? "active" : ""}"
-           onclick="AlfaGen.switchChat('${c.id}')">
+      <button class="chat-item ${c.id === currentChatId ? "active" : ""}"
+           title="${escapeAttr(c.title)}" onclick="GenAI.switchChat('${c.id}')">
         <span class="dot"></span><span>${escapeHtml(c.title)}</span>
-      </div>
+      </button>
     `).join("");
   }
 
@@ -585,35 +710,30 @@ const AlfaGen = (() => {
     const el = document.getElementById("messages");
     const chat = getCurrentChat();
     if(!chat || chat.messages.length === 0){
+      const prompts = [
+        [tr("Отчёт по запуску", "Run report"), tr("Какие экраны стоит проверить повторно?", "Which screens should I check again?")],
+        [tr("Доступ", "Access"), tr("Как получить доступ к GenAI Sandbox?", "How do I get access to GenAI Sandbox?")],
+        [tr("Выбор модели", "Model selection"), tr("Какую модель выбрать для анализа скриншотов?", "Which model should I use for screenshots?")],
+        [tr("Описание дефекта", "Bug report"), tr("Как описать дефект?", "How should I describe a bug?")],
+      ];
       el.innerHTML = `
         <div class="msg-welcome">
-          <div class="logo" style="width:56px; height:56px; border-radius:14px; font-size:28px; margin:0 auto">A</div>
-          <h2>Чем могу помочь?</h2>
-          <p>Спросите про модели, процесс получения доступа, оформление дефектов или попробуйте RAG с вашими документами.</p>
+          <h2>${tr("Чем могу помочь?", "How can I help?")}</h2>
+          <p>${tr("Выберите вопрос или напишите свой.", "Choose a question or enter your own.")}</p>
           <div class="suggestions">
-            <div class="suggestion" onclick="AlfaGen.useSuggestion('Как получить доступ к AlfaGen Sandbox?')">
-              <strong>Получение доступа</strong>
-              <span>Как запросить токен и какие ограничения</span>
-            </div>
-            <div class="suggestion" onclick="AlfaGen.useSuggestion('Какую модель выбрать для анализа скриншотов UI?')">
-              <strong>Выбор модели</strong>
-              <span>Когда что использовать</span>
-            </div>
-            <div class="suggestion" onclick="AlfaGen.useSuggestion('Оформи найденный мной дефект в виде ГОСТ: кнопка «Подтвердить» не работает')">
-              <strong>Оформить дефект по ГОСТ</strong>
-              <span>Заголовок, шаги, ожидаемый результат</span>
-            </div>
-            <div class="suggestion" onclick="AlfaGen.useSuggestion('Как пользоваться RAG и зачем он нужен?')">
-              <strong>RAG и документы</strong>
-              <span>Загрузка файлов, ответы со ссылками</span>
-            </div>
+            ${prompts.map(([label, question]) => `
+              <button class="suggestion"><strong>${label}</strong><span>${question}</span></button>
+            `).join("")}
           </div>
         </div>`;
+      el.querySelectorAll(".suggestion").forEach((button, index) => {
+        button.onclick = () => useSuggestion(prompts[index][1]);
+      });
       return;
     }
     el.innerHTML = chat.messages.map(m => {
-      const name = m.role === "user" ? "Вы" : "AlfaGen";
-      const avatar = m.role === "user" ? "В" : "A";
+      const name = m.role === "user" ? tr("Вы", "You") : "GenAI";
+      const avatar = m.role === "user" ? tr("В", "Y") : "✦";
       const body = m.pending
         ? `<div class="typing-dots"><span></span><span></span><span></span></div>`
         : renderMarkdown(m.content);
@@ -668,7 +788,7 @@ const AlfaGen = (() => {
       }
       if(m){
         if(inUl){ out += "</ul>"; inUl = false; }
-        if(!inOl){ out += "<ol>"; inOl = true; }
+        if(!inOl){ out += `<ol start="${m[1]}">`; inOl = true; }
         out += `<li>${inline(m[2])}</li>`;
         continue;
       }
@@ -695,7 +815,7 @@ const AlfaGen = (() => {
     document.getElementById("send-btn").disabled = !v || sending;
   }
   function onKey(ev){
-    if(ev.key === "Enter" && !ev.shiftKey){
+    if(ev.key === "Enter" && !ev.shiftKey && !ev.isComposing){
       ev.preventDefault();
       if(!sending) send();
     }
@@ -710,6 +830,7 @@ const AlfaGen = (() => {
     const ta = document.getElementById("composer-input");
     const text = ta.value.trim();
     if(!text || sending) return;
+    if(currentView !== "chat") showView("chat");
     sending = true;
     onInputChange();
 
@@ -733,6 +854,7 @@ const AlfaGen = (() => {
     autosize(ta);
     stagedFiles = stagedFiles.filter(f => !f.done);  // consume attached files
     renderStaged();
+    renderFiles();
 
     // Pending assistant message
     const pending = { role:"assistant", content:"", pending:true };
@@ -742,31 +864,24 @@ const AlfaGen = (() => {
     try {
       let reply;
       if(!demoMode){
-        const res = await fetch(`${api}/api/apps/builtins/alfagen/chat`, {
-          method:"POST",
-          headers:{
-            Authorization:`Bearer ${token}`,
-            "Content-Type":"application/json",
-          },
-          body: JSON.stringify({
-            model: currentModel,
-            messages: chat.messages.filter(m => !m.pending).map(m => ({
-              role:m.role, content:m.content,
-            })),
-          }),
+        const j = await request("chat", {
+          model: currentModel,
+          messages: chat.messages.filter(m => !m.pending).map(m => ({
+            role:m.role, content:m.content,
+          })),
         });
-        const j = await res.json();
         reply = j.choices?.[0]?.message?.content
              ?? j.content
-             ?? "Пустой ответ от модели.";
+             ?? tr("Пустой ответ от модели.", "The model returned an empty response.");
       } else {
         await sleep(400);  // pretend latency
         reply = pickReply(text);
       }
-      await streamInto(pending, reply);
+      if(demoMode) await streamInto(pending, reply);
+      else pending.content = reply;
     } catch (e) {
       pending.pending = false;
-      pending.content = "**Ошибка:** не удалось получить ответ. Проверьте подключение и токен в настройках установки.";
+      pending.content = tr("Не удалось получить ответ. Проверьте подключение и ключ сервиса.", "Could not get a reply. Check the service connection and API key.");
     } finally {
       pending.pending = false;
       sending = false;
@@ -776,9 +891,7 @@ const AlfaGen = (() => {
   }
 
   async function streamInto(msg, fullText){
-    // Fake streaming — reveals the reply one chunk at a time so the
-    // demo feels alive. Real API does SSE; when we flip to real we'll
-    // replace this with a proper reader.
+    // Offline demonstration only. Connected replies render as received.
     msg.pending = false;
     msg.content = "";
     const chunks = fullText.match(/.{1,14}/gs) ?? [fullText];
@@ -795,37 +908,54 @@ const AlfaGen = (() => {
   function onFilePicked(input){
     for(const f of input.files){
       if(f.size > 20 * 1024 * 1024){
-        alert(`Файл ${f.name} больше 20 МБ — не принимается.`);
+        alert(tr(`Файл ${f.name} больше 20 МБ.`, `${f.name} exceeds 20 MB.`));
         continue;
       }
       const id = "f" + Date.now() + Math.random().toString(36).slice(2, 5);
-      const entry = { id, name:f.name, size:f.size, progress:0, done:false,
-                      chunks: Math.ceil(f.size / (64 * 1024)) };
+      const entry = { id, name:f.name, size:f.size, progress:0, done:false };
       stagedFiles.push(entry);
       renderFiles();
       renderStaged();
-      fakeUpload(entry);
+      readPreview(entry, f);
     }
     input.value = "";
   }
 
-  async function fakeUpload(entry){
-    // Simulate the SSE progress stream. Real flow does upload + SSE.
-    const steps = 20 + Math.floor(Math.random() * 30);
-    for(let i = 0; i <= steps; i++){
-      entry.progress = Math.round((i / steps) * 100);
+  function readPreview(entry, file){
+    // Preview is local. Keep only metadata once the read has finished.
+    const reader = entry.reader = new FileReader();
+    const finish = ok => {
+      entry.reader = null;
+      entry.done = ok;
+      entry.error = !ok;
+      entry.progress = ok ? 100 : 0;
       renderFiles();
-      await sleep(80 + Math.random() * 60);
-    }
-    entry.done = true;
-    renderFiles();
-    renderStaged();
+      renderStaged();
+    };
+    reader.onprogress = e => {
+      if(!e.lengthComputable || !e.total) return;
+      entry.progress = Math.min(99, Math.floor(e.loaded * 100 / e.total));
+      renderFiles();
+    };
+    reader.onerror = () => finish(false);
+    reader.onload = () => {
+      const bytes = new Uint8Array(reader.result);
+      if(!bytes.length) return finish(false);
+      if(/\.pdf$/i.test(file.name)){
+        // Catch an incorrect file type or an interrupted download.
+        const text = new TextDecoder("latin1");
+        if(!text.decode(bytes.subarray(0, 5)).startsWith("%PDF-") ||
+           !text.decode(bytes.subarray(-1024)).includes("%%EOF")) return finish(false);
+      }
+      finish(true);
+    };
+    reader.readAsArrayBuffer(file);
   }
 
   function renderFiles(){
     const el = document.getElementById("file-list");
     if(stagedFiles.length === 0){
-      el.innerHTML = `<div style="text-align:center; padding:40px; color:var(--muted)">Файлов пока нет</div>`;
+      el.innerHTML = `<div style="text-align:center; padding:40px; color:var(--muted)">${tr("Файлов пока нет", "No files yet")}</div>`;
       return;
     }
     el.innerHTML = stagedFiles.map(f => `
@@ -833,13 +963,13 @@ const AlfaGen = (() => {
         <div class="file-icon">${fileBadge(f.name)}</div>
         <div class="file-meta">
           <strong>${escapeHtml(f.name)}</strong>
-          <span>${formatSize(f.size)} · ${f.chunks} чанков</span>
+          <span>${formatSize(f.size)} · ${tr("Предпросмотр", "Preview")}</span>
         </div>
         <div class="file-progress">
           <div class="progress-bar"><div class="progress-fill" style="width:${f.progress}%"></div></div>
-          <div class="progress-text">${f.done ? "✓ Готов к использованию" : `${f.progress}%`}</div>
+          <div class="progress-text">${f.error ? tr("Ошибка чтения", "Read error") : f.done ? tr("Готово", "Ready") : `${f.progress}%`}</div>
         </div>
-        <button class="icon" onclick="AlfaGen.removeFile('${f.id}')" title="Удалить">✕</button>
+        <button class="icon" aria-label="${tr("Удалить", "Remove")} ${escapeAttr(f.name)}" onclick="GenAI.removeFile('${f.id}')" title="${tr("Удалить", "Remove")}">✕</button>
       </div>
     `).join("");
   }
@@ -850,21 +980,22 @@ const AlfaGen = (() => {
     const note = document.getElementById("context-note");
     if(ready.length === 0){
       el.innerHTML = "";
-      note.textContent = stagedFiles.length
-        ? `Загружается ${stagedFiles.length} файлов…`
-        : "Прикреплённых файлов нет";
+      note.textContent = stagedFiles.some(f => !f.error)
+        ? tr("Подготовка предпросмотра…", "Preparing preview…")
+        : tr("Прикреплённых файлов нет", "No attachments");
       return;
     }
     el.innerHTML = ready.map(f =>
       `<span class="attachment-chip">📎 ${escapeHtml(f.name)}
          <button class="icon" style="width:18px;height:18px; margin-left:4px; color:#0958d9"
-           onclick="AlfaGen.removeFile('${f.id}')">✕</button>
+           aria-label="${tr("Удалить", "Remove")} ${escapeAttr(f.name)}" onclick="GenAI.removeFile('${f.id}')">✕</button>
        </span>`
     ).join("");
-    note.textContent = `Прикреплено к следующему сообщению: ${ready.length} ${plural(ready.length, ["файл","файла","файлов"])}`;
+    note.textContent = tr("Предпросмотр · файлы не отправляются модели", "Preview · files stay on your device");
   }
 
   function removeFile(id){
+    stagedFiles.find(f => f.id === id)?.reader?.abort();
     stagedFiles = stagedFiles.filter(f => f.id !== id);
     renderFiles(); renderStaged();
   }
@@ -878,16 +1009,9 @@ const AlfaGen = (() => {
     return "·";
   }
   function formatSize(n){
-    if(n < 1024) return `${n} Б`;
-    if(n < 1024 * 1024) return `${(n / 1024).toFixed(1)} КБ`;
-    return `${(n / (1024 * 1024)).toFixed(1)} МБ`;
-  }
-  function plural(n, f){
-    const m10 = n % 10, m100 = n % 100;
-    if(m100 >= 11 && m100 <= 14) return f[2];
-    if(m10 === 1) return f[0];
-    if(m10 >= 2 && m10 <= 4) return f[1];
-    return f[2];
+    if(n < 1024) return `${n} ${tr("Б", "B")}`;
+    if(n < 1024 * 1024) return `${(n / 1024).toFixed(1)} ${tr("КБ", "KB")}`;
+    return `${(n / (1024 * 1024)).toFixed(1)} ${tr("МБ", "MB")}`;
   }
   function sleep(ms){ return new Promise(r => setTimeout(r, ms)); }
   function escapeHtml(s){ return String(s).replace(/[&<>"']/g, c =>
@@ -896,11 +1020,12 @@ const AlfaGen = (() => {
 
   // Drag & drop
   document.addEventListener("DOMContentLoaded", () => {
-    const dz = document.getElementById("dropzone");
+    const dz = document.getElementById("view-files");
+    const target = document.getElementById("dropzone");
     ["dragenter","dragover"].forEach(ev =>
-      dz.addEventListener(ev, e => { e.preventDefault(); dz.classList.add("drag"); }));
+      dz.addEventListener(ev, e => { e.preventDefault(); target.classList.add("drag"); }));
     ["dragleave","drop"].forEach(ev =>
-      dz.addEventListener(ev, e => { e.preventDefault(); dz.classList.remove("drag"); }));
+      dz.addEventListener(ev, e => { e.preventDefault(); target.classList.remove("drag"); }));
     dz.addEventListener("drop", e => {
       for(const f of e.dataTransfer.files){
         const input = document.getElementById("file-picker");

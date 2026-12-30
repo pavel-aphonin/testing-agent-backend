@@ -109,6 +109,7 @@ def _visibility_clause(user: User, ws_id: UUID | None):
     local_clause = and_(
         DeviceConfig.scope == "local",
         DeviceConfig.owner_user_id == user.id,
+        or_(DeviceConfig.workspace_id == ws_id, DeviceConfig.workspace_id.is_(None)),
     )
     if ws_id is not None:
         cloud_clause = and_(
@@ -123,8 +124,13 @@ def _visibility_clause(user: User, ws_id: UUID | None):
             DeviceConfig.scope == "cloud",
             DeviceConfig.workspace_id.is_(None),
         )
+    visible_nodes = select(RunnerNode.id).where(
+        or_(RunnerNode.workspace_id == ws_id, RunnerNode.workspace_id.is_(None)),
+        or_(RunnerNode.is_shared.is_(True), RunnerNode.created_by_id == user.id),
+    )
     return and_(
         DeviceConfig.provisioning_state != "pending_delete",
+        or_(DeviceConfig.runner_node_id.is_(None), DeviceConfig.runner_node_id.in_(visible_nodes)),
         or_(cloud_clause, local_clause),
     )
 
@@ -138,6 +144,11 @@ async def ensure_user_can_use_device(
     - Local devices can ONLY be used by owner_user_id.
     - Cloud workspace devices require membership in that workspace.
     """
+    if device.runner_node_id is not None:
+        node = await session.get(RunnerNode, device.runner_node_id)
+        if (not node or (node.workspace_id and node.workspace_id != device.workspace_id)
+                or (not node.is_shared and node.created_by_id != user.id)):
+            raise HTTPException(403, "Computer unavailable")
     if device.provisioning_state == "pending_delete":
         raise HTTPException(400, "Выбранное устройство удаляется")
     if device.scope == "local":
@@ -264,7 +275,11 @@ async def create_device_config(
         node = await session.get(RunnerNode, resolved_runner_id)
         if node is None:
             raise HTTPException(404, "Узел агента не найден")
-        if scope == "local" and node.created_by_id != user.id and not user.is_superuser:
+        if node.workspace_id and node.workspace_id != ws_id:
+            raise HTTPException(403, "Computer belongs to another workspace")
+        if scope == "cloud" and not node.is_shared:
+            raise HTTPException(403, "Share this computer before adding team devices")
+        if scope == "local" and node.created_by_id != user.id:
             raise HTTPException(403, "Локальное устройство можно привязать только к своему узлу агента")
     elif scope == "local":
         # Automatically bind to user's active RunnerNode in this workspace if present
@@ -273,6 +288,7 @@ async def create_device_config(
                 select(RunnerNode)
                 .where(
                     RunnerNode.created_by_id == user.id,
+                    RunnerNode.workspace_id == ws_id,
                     RunnerNode.is_active.is_(True),
                 )
                 .order_by(RunnerNode.last_heartbeat_at.desc().nullslast())
@@ -311,7 +327,7 @@ async def create_device_config(
         provisioning_state=prov_state,
         status_detail=initial_status,
         installed_apps_json=initial_apps,
-        is_active=True,
+        is_active=payload.is_active,
         created_by_user_id=user.id,
     )
     session.add(device)
@@ -331,6 +347,7 @@ async def update_device_config(
     if device is None or device.provisioning_state == "pending_delete":
         raise HTTPException(404, "Устройство не найдено")
 
+    await ensure_user_can_use_device(session, user, device)
     if device.scope == "local":
         if device.owner_user_id != user.id:
             raise HTTPException(403, "Локальное устройство доступно только его владельцу")
@@ -347,6 +364,12 @@ async def update_device_config(
     if payload.scope is not None and payload.scope != device.scope:
         if payload.scope == "cloud" and not _has_cloud_manage_perm(user, "devices.edit"):
             raise HTTPException(403, "Недостаточно прав для перевода в облачные устройства")
+        if device.runner_node_id:
+            node = await session.get(RunnerNode, device.runner_node_id)
+            if not node or (payload.scope == "cloud" and not node.is_shared):
+                raise HTTPException(403, "Computer not shared")
+            if payload.scope == "local" and node.created_by_id != user.id:
+                raise HTTPException(403, "Personal computer required")
         device.scope = payload.scope
         if payload.scope == "local":
             device.owner_user_id = user.id
@@ -367,6 +390,7 @@ async def delete_device_config(
     if device is None:
         raise HTTPException(404, "Устройство не найдено")
 
+    await ensure_user_can_use_device(session, user, device)
     if device.scope == "local":
         if device.owner_user_id != user.id:
             raise HTTPException(403, "Локальное устройство доступно только его владельцу")
@@ -435,22 +459,22 @@ async def _collect_available_report(
         redis = get_redis()
         raw: str | None = None
         if ws_id is not None:
-            cached = await redis.get(f"simulator:config:{ws_id}")
+            cached = await redis.get(f"host:simulator:config:{ws_id}")
             raw = cached if isinstance(cached, str) else None
         if raw is None:
-            cached = await redis.get("simulator:config")
+            cached = await redis.get("host:simulator:config")
             raw = cached if isinstance(cached, str) else None
         if raw:
             _merge_report(SimulatorConfigReport.model_validate_json(raw), default_scope="cloud")
     except Exception as exc:
-        logger.debug("Redis unavailable while reading simulator:config: %s", exc)
+        logger.debug("Redis unavailable while reading host:simulator:config: %s", exc)
 
     # 2. Active RunnerNodes (user's own personal nodes -> local; workspace shared nodes -> cloud)
-    node_stmt = select(RunnerNode).where(RunnerNode.is_active.is_(True))
-    if ws_id is not None:
-        node_stmt = node_stmt.where(
-            or_(RunnerNode.workspace_id == ws_id, RunnerNode.workspace_id.is_(None))
-        )
+    node_stmt = select(RunnerNode).where(
+        RunnerNode.is_active.is_(True),
+        or_(RunnerNode.is_shared.is_(True), RunnerNode.created_by_id == user.id),
+        or_(RunnerNode.workspace_id == ws_id, RunnerNode.workspace_id.is_(None)),
+    )
     nodes = (await session.execute(node_stmt)).scalars().all()
     for node in nodes:
         is_owner = node.created_by_id == user.id

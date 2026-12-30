@@ -1176,3 +1176,86 @@ async def reorder_widget_packages(
     if role != WsRole.MODERATOR and "users.view" not in (user.permissions or []):
         raise HTTPException(403, "Менять порядок пакетов может только модератор")
     await _apply_reorder(session, WidgetPackage, ws_id, payload.items)
+
+
+@router.get("/workspaces/{ws_id}/overview")
+async def workspace_overview(
+    ws_id: UUID,
+    user: Annotated[User, Depends(current_active_user)],
+    session: Annotated[AsyncSession, Depends(get_async_session)],
+    days: int = Query(7, ge=1, le=90),
+    timezone: str = Query("UTC", max_length=64),
+):
+    """Bounded, workspace-scoped dashboard data using local calendar days."""
+    from datetime import UTC, timedelta
+    from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+
+    from sqlalchemy import func
+
+    from app.models.defect import DefectModel
+    from app.models.run import Run, RunStatus, Screen
+
+    await _require_ws_member(session, ws_id, user)
+    try:
+        tz = ZoneInfo(timezone)
+    except (ZoneInfoNotFoundError, ValueError):
+        raise HTTPException(422, "Invalid time zone") from None
+    today = datetime.now(tz).replace(hour=0, minute=0, second=0, microsecond=0)
+    start = today - timedelta(days=days - 1)
+    period = (
+        Run.workspace_id == ws_id,
+        Run.created_at >= start.astimezone(UTC),
+        Run.created_at < (today + timedelta(days=1)).astimezone(UTC),
+    )
+    date = func.date(func.timezone(timezone, Run.created_at))
+    count = func.count(Run.id)
+    completed = count.filter(Run.status == RunStatus.COMPLETED.value)
+    rows = (
+        await session.execute(select(date, count, completed).where(*period).group_by(date))
+    ).all()
+    by_date = {day: (total, done) for day, total, done in rows}
+    series = []
+    for offset in range(days):
+        day = start.date() + timedelta(days=offset)
+        total, done = by_date.get(day, (0, 0))
+        series.append({"day": day, "total": total, "completed": done})
+    apps = (
+        (
+            await session.execute(
+                select(Run.bundle_id, count.label("total"))
+                .where(*period)
+                .group_by(Run.bundle_id)
+                .order_by(count.desc(), Run.bundle_id)
+                .limit(3)
+            )
+        )
+        .mappings()
+        .all()
+    )
+    screens = await session.scalar(
+        select(func.count(Screen.id)).join(Run, Run.id == Screen.run_id).where(*period)
+    )
+    defects = await session.scalar(
+        select(func.count(DefectModel.id))
+        .join(Run, Run.id == DefectModel.run_id)
+        .where(*period, DefectModel.status == "open")
+    )
+    recent = (
+        (
+            await session.execute(
+                select(Run.id, Run.bundle_id, Run.title, Run.status, Run.platform, Run.created_at)
+                .where(*period)
+                .order_by(Run.created_at.desc(), Run.id.desc())
+                .limit(3)
+            )
+        )
+        .mappings()
+        .all()
+    )
+    return {
+        "series": series,
+        "apps": apps,
+        "screens": screens,
+        "defects": defects,
+        "recent": recent,
+    }

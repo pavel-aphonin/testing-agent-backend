@@ -34,6 +34,11 @@ class KnowledgeDocumentDetail(KnowledgeDocumentSummary):
     content: str
 
 
+class KnowledgeDocumentRename(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    title: str = Field(min_length=1, max_length=300)
+
+
 class KnowledgeDocumentCreate(BaseModel):
     """JSON-only upload (paste text or markdown into the form)."""
 

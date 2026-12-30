@@ -22,6 +22,7 @@ from app.api import admin_users as admin_users_api
 from app.api import assistant as assistant_api
 from app.api import roles as roles_api
 from app.api import defects as defects_api
+from app.api import byok as byok_api
 from app.api import devices as devices_api
 from app.api import agent_settings as agent_settings_api
 from app.api import app_uploads as app_uploads_api
@@ -119,7 +120,7 @@ init_sentry(
 
 logger = logging.getLogger(__name__)
 
-_EXPECTED_ALEMBIC_HEAD = "20261226_device_targets"
+_EXPECTED_ALEMBIC_HEAD = "20261229_profile_name"
 _db_init_lock = asyncio.Lock()
 _db_status: dict[str, str] = {"state": "starting", "detail": ""}
 
@@ -136,7 +137,7 @@ def _resolve_app_version() -> str:
                 return v
     except Exception:
         pass
-    return "0.17.0"
+    return "0.17.1"
 
 
 APP_VERSION = _resolve_app_version()
@@ -650,6 +651,7 @@ app.include_router(llm_models_api.public_router)
 app.include_router(module_assignments_api.router)
 app.include_router(internal_module_assignments_api.router)
 app.include_router(agent_settings_api.router)
+app.include_router(byok_api.router)
 app.include_router(profile_api.router)
 app.include_router(internal_runs_api.router)
 # PER-163: host-services launcher config endpoint

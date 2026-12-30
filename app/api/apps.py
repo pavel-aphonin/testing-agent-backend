@@ -38,6 +38,13 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.users import current_active_user, require_permission
 from app.config import settings
+from app.services.installation_secrets import (
+    combine_schemas,
+    mask_settings,
+    merge_settings,
+    missing_required_secrets,
+    schema_from_manifest,
+)
 from app.db import get_async_session
 from app.models.app_audit import AppInstallationAudit, AppInstallationAuditAction
 from app.models.app_package import (
@@ -63,6 +70,7 @@ from app.schemas.app_package import (
     AppReviewUpsert,
 )
 from app.services.app_bundle import BundleError, extract_and_validate
+from app.services.app_builtins import previous_genai_namespace
 from app.services.app_token import issue_installation_token, require_installation_token
 
 router = APIRouter(prefix="/api/apps", tags=["apps"])
@@ -612,6 +620,18 @@ async def _require_ws_member(
     return m
 
 
+async def _package_mask_schema(session: AsyncSession, package_id: UUID) -> list:
+    """Union of secret fields across every stored version of the package."""
+    result = await session.execute(
+        select(AppPackageVersion.manifest).where(
+            AppPackageVersion.app_package_id == package_id
+        )
+    )
+    return combine_schemas(
+        *(schema_from_manifest(manifest) for (manifest,) in result.all())
+    )
+
+
 @ws_apps_router.get("/{ws_id}/apps", response_model=list[AppInstallationRead])
 async def list_installations(
     ws_id: UUID,
@@ -639,15 +659,22 @@ async def list_installations(
             prefs_map[p.installation_id] = p.prefs or {}
 
     out = []
+    schema_cache: dict[UUID, list] = {}
     for inst in rows:
         pkg = await session.get(AppPackage, inst.app_package_id)
         ver = await session.get(AppPackageVersion, inst.version_id)
+        if inst.app_package_id not in schema_cache:
+            schema_cache[inst.app_package_id] = await _package_mask_schema(
+                session, inst.app_package_id
+            )
         out.append({
             "id": inst.id,
             "workspace_id": inst.workspace_id,
             "app_package_id": inst.app_package_id,
             "version_id": inst.version_id,
-            "settings": inst.settings,
+            "settings": mask_settings(
+                inst.settings, schema_cache[inst.app_package_id]
+            ),
             "is_enabled": inst.is_enabled,
             "installed_by_user_id": inst.installed_by_user_id,
             "installed_at": inst.installed_at,
@@ -788,11 +815,29 @@ async def install_app(
                     f"Требуется роль в пространстве: {required_roles}",
                 )
 
+    current_schema = schema_from_manifest(ver.manifest)
+    install_settings = payload.settings
+    if isinstance(install_settings, dict):
+        install_settings = merge_settings(
+            {},
+            install_settings,
+            combine_schemas(
+                await _package_mask_schema(session, pkg.id),
+                current_schema,
+            ),
+        )
+        missing = missing_required_secrets(install_settings, current_schema)
+        if missing:
+            raise HTTPException(
+                400,
+                f"Не заданы обязательные секретные поля: {', '.join(missing)}",
+            )
+
     inst = AppInstallation(
         workspace_id=ws_id,
         app_package_id=pkg.id,
         version_id=ver.id,
-        settings=payload.settings,
+        settings=install_settings,
         installed_by_user_id=user.id,
     )
     session.add(inst)
@@ -814,7 +859,13 @@ async def install_app(
         "workspace_id": inst.workspace_id,
         "app_package_id": inst.app_package_id,
         "version_id": inst.version_id,
-        "settings": inst.settings,
+        "settings": mask_settings(
+            inst.settings,
+            combine_schemas(
+                await _package_mask_schema(session, pkg.id),
+                schema_from_manifest(ver.manifest),
+            ),
+        ),
         "is_enabled": inst.is_enabled,
         "installed_by_user_id": inst.installed_by_user_id,
         "installed_at": inst.installed_at,
@@ -840,12 +891,15 @@ async def update_installation(
 
     pkg_before = await session.get(AppPackage, inst.app_package_id)
     pkg_name = pkg_before.name if pkg_before else None
+    prev_ver = await session.get(AppPackageVersion, inst.version_id)
+    prev_schema = schema_from_manifest(prev_ver.manifest if prev_ver else None)
+    next_schema = prev_schema
 
     if payload.version_id is not None and payload.version_id != inst.version_id:
         ver = await session.get(AppPackageVersion, payload.version_id)
         if ver is None or ver.app_package_id != inst.app_package_id:
             raise HTTPException(404, "Версия приложения не найдена")
-        prev_ver = await session.get(AppPackageVersion, inst.version_id)
+        next_schema = schema_from_manifest(ver.manifest)
         _audit(
             session,
             workspace_id=ws_id,
@@ -859,6 +913,13 @@ async def update_installation(
         )
         inst.version_id = payload.version_id
 
+    package_schema = await _package_mask_schema(session, inst.app_package_id)
+    if payload.settings is not None:
+        payload.settings = merge_settings(
+            inst.settings,
+            payload.settings,
+            combine_schemas(package_schema, prev_schema, next_schema),
+        )
     if payload.settings is not None and payload.settings != inst.settings:
         # Record only which keys changed (not the values — they may
         # contain secrets). Lets an admin see "someone edited api_token"
@@ -907,7 +968,7 @@ async def update_installation(
         "workspace_id": inst.workspace_id,
         "app_package_id": inst.app_package_id,
         "version_id": inst.version_id,
-        "settings": inst.settings,
+        "settings": mask_settings(inst.settings, package_schema),
         "is_enabled": inst.is_enabled,
         "installed_by_user_id": inst.installed_by_user_id,
         "installed_at": inst.installed_at,
@@ -1062,15 +1123,15 @@ async def jira_create_manual(
     }
 
 
-# ── AlfaGen Sandbox proxy ────────────────────────────────────────────────────
+# ── GenAI Sandbox proxy ────────────────────────────────────────────────────
 #
-# Iframe can't talk to AlfaGen directly — it lives on the corporate
+# Iframe can't talk to GenAI directly — it lives on the corporate
 # network only, and we don't want the UUID token exposed to the
 # browser. These endpoints use the installation's stored settings to
 # make authenticated calls on behalf of the iframe.
 
 
-async def _alfagen_inst(
+async def _genai_inst(
     installation_id: UUID,
     claims: dict,
     session: AsyncSession,
@@ -1086,17 +1147,17 @@ async def _alfagen_inst(
     return inst
 
 
-def _alfagen_headers(settings: dict) -> dict[str, str]:
+def _genai_headers(settings: dict) -> dict[str, str]:
     import uuid as _uuid
     return {
         "Authorization": f"Bearer {settings.get('api_token') or ''}",
-        "systemId": settings.get("system_id") or "sanduser",
+        "systemId": settings.get("system_id") or "markov",
         "messageId": str(_uuid.uuid4()),
     }
 
 
-@router.get("/builtins/alfagen/ping")
-async def alfagen_ping(
+@router.get("/builtins/genai/ping")
+async def genai_ping(
     installation_id: UUID,
     claims: Annotated[dict, Depends(require_installation_token)],
     session: Annotated[AsyncSession, Depends(get_async_session)],
@@ -1104,14 +1165,14 @@ async def alfagen_ping(
     """Connectivity + models list in one call."""
     import httpx
 
-    inst = await _alfagen_inst(installation_id, claims, session)
+    inst = await _genai_inst(installation_id, claims, session)
     s = inst.settings or {}
     url = s["api_url"].rstrip("/")
     try:
         async with httpx.AsyncClient(timeout=15.0) as client:
             r = await client.get(
                 f"{url}/internal/llm/v1/models",
-                headers=_alfagen_headers(s),
+                headers=_genai_headers(s),
             )
         if r.status_code >= 400:
             raise HTTPException(r.status_code, r.text[:500])
@@ -1119,11 +1180,11 @@ async def alfagen_ping(
         models = data.get("data") or data.get("models") or []
         return {"ok": True, "models": models}
     except httpx.RequestError as e:
-        raise HTTPException(502, f"AlfaGen недоступен: {e}") from e
+        raise HTTPException(502, f"GenAI недоступен: {e}") from e
 
 
-@router.get("/builtins/alfagen/models")
-async def alfagen_models(
+@router.get("/builtins/genai/models")
+async def genai_models(
     installation_id: UUID,
     claims: Annotated[dict, Depends(require_installation_token)],
     session: Annotated[AsyncSession, Depends(get_async_session)],
@@ -1131,19 +1192,19 @@ async def alfagen_models(
     """Pass-through of /internal/llm/v1/models."""
     import httpx
 
-    inst = await _alfagen_inst(installation_id, claims, session)
+    inst = await _genai_inst(installation_id, claims, session)
     s = inst.settings or {}
     async with httpx.AsyncClient(timeout=15.0) as client:
         r = await client.get(
             f"{s['api_url'].rstrip('/')}/internal/llm/v1/models",
-            headers=_alfagen_headers(s),
+            headers=_genai_headers(s),
         )
     if r.status_code >= 400:
         raise HTTPException(r.status_code, r.text[:500])
     return r.json()
 
 
-class _AlfaChatReq(BaseModel):
+class _GenAIChatReq(BaseModel):
     model: str
     messages: list[dict]
     n: int = 1
@@ -1155,22 +1216,22 @@ class _AlfaChatReq(BaseModel):
     response_format: dict | None = None
 
 
-@router.post("/builtins/alfagen/chat")
-async def alfagen_chat_proxy(
+@router.post("/builtins/genai/chat")
+async def genai_chat_proxy(
     installation_id: UUID,
-    payload: _AlfaChatReq,
+    payload: _GenAIChatReq,
     claims: Annotated[dict, Depends(require_installation_token)],
     session: Annotated[AsyncSession, Depends(get_async_session)],
 ) -> dict:
     import httpx
 
-    inst = await _alfagen_inst(installation_id, claims, session)
+    inst = await _genai_inst(installation_id, claims, session)
     s = inst.settings or {}
     body = payload.model_dump(exclude_none=True)
     async with httpx.AsyncClient(timeout=120.0) as client:
         r = await client.post(
             f"{s['api_url'].rstrip('/')}/internal/llm/v1/chat/completions",
-            headers={**_alfagen_headers(s), "Content-Type": "application/json"},
+            headers={**_genai_headers(s), "Content-Type": "application/json"},
             json=body,
         )
     if r.status_code >= 400:
@@ -1178,23 +1239,23 @@ async def alfagen_chat_proxy(
     return r.json()
 
 
-@router.post("/builtins/alfagen/upload")
-async def alfagen_upload(
+@router.post("/builtins/genai/upload")
+async def genai_upload(
     installation_id: UUID,
     file: UploadFile,
     claims: Annotated[dict, Depends(require_installation_token)],
     session: Annotated[AsyncSession, Depends(get_async_session)],
 ) -> dict:
-    """Forward a file upload to AlfaGen. Returns its task_id for polling."""
+    """Forward a file upload to GenAI. Returns its task_id for polling."""
     import httpx
 
-    inst = await _alfagen_inst(installation_id, claims, session)
+    inst = await _genai_inst(installation_id, claims, session)
     s = inst.settings or {}
     content = await file.read()
     async with httpx.AsyncClient(timeout=120.0) as client:
         r = await client.post(
             f"{s['api_url'].rstrip('/')}/internal/llm/v1/upload-file",
-            headers=_alfagen_headers(s),
+            headers=_genai_headers(s),
             files={"file": (file.filename or "upload", content)},
         )
     if r.status_code >= 400:
@@ -1203,22 +1264,22 @@ async def alfagen_upload(
     return {"task_id": data.get("taskId") or data.get("task_id"), "raw": data}
 
 
-@router.get("/builtins/alfagen/upload-status")
-async def alfagen_upload_status(
+@router.get("/builtins/genai/upload-status")
+async def genai_upload_status(
     installation_id: UUID,
     task_id: str,
     claims: Annotated[dict, Depends(require_installation_token)],
     session: Annotated[AsyncSession, Depends(get_async_session)],
 ) -> dict:
-    """Subscribe to AlfaGen's SSE stream for a single poll cycle.
+    """Subscribe to GenAI's SSE stream for a single poll cycle.
 
-    AlfaGen emits status frames over SSE; we read up to a short timeout
+    GenAI emits status frames over SSE; we read up to a short timeout
     and return whatever we've seen. The frontend calls this repeatedly
     until status == "COMPLETED" and file_id is set.
     """
     import httpx
 
-    inst = await _alfagen_inst(installation_id, claims, session)
+    inst = await _genai_inst(installation_id, claims, session)
     s = inst.settings or {}
     url = f"{s['api_url'].rstrip('/')}/internal/llm/v1/upload-file/{task_id}/sse"
     last_status = "PROCESSING"
@@ -1226,7 +1287,7 @@ async def alfagen_upload_status(
     error = None
     try:
         async with httpx.AsyncClient(timeout=10.0) as client:
-            async with client.stream("GET", url, headers=_alfagen_headers(s)) as resp:
+            async with client.stream("GET", url, headers=_genai_headers(s)) as resp:
                 if resp.status_code >= 400:
                     raise HTTPException(resp.status_code, await resp.aread())
                 async for line in resp.aiter_lines():
@@ -1251,6 +1312,22 @@ async def alfagen_upload_status(
     return {"status": last_status, "file_id": file_id, "error": error}
 
 
+if previous_genai_namespace:
+    for _path, _method, _endpoint in (
+        ("ping", "GET", genai_ping),
+        ("models", "GET", genai_models),
+        ("chat", "POST", genai_chat_proxy),
+        ("upload", "POST", genai_upload),
+        ("upload-status", "GET", genai_upload_status),
+    ):
+        router.add_api_route(
+            f"/builtins/{previous_genai_namespace}/{_path}",
+            _endpoint,
+            methods=[_method],
+            include_in_schema=False,
+        )
+
+
 @router.get("/me/context")
 async def app_context(
     claims: Annotated[dict, Depends(require_installation_token)],
@@ -1271,7 +1348,9 @@ async def app_context(
         "workspace_id": claims["wsid"],
         "installation_id": claims["inst"],
         "permissions": claims.get("perms", []),
-        "settings": inst.settings or {},
+        "settings": mask_settings(
+            inst.settings, await _package_mask_schema(session, inst.app_package_id)
+        ),
     }
 
 

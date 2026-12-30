@@ -13,11 +13,12 @@ from __future__ import annotations
 import os
 import uuid as _uuid
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, Literal
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query, UploadFile, status
 from fastapi.responses import FileResponse
+from pydantic import BaseModel, ConfigDict
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
@@ -510,6 +511,48 @@ async def add_member(
         "role": member.role,
         "joined_at": member.joined_at,
     }
+
+
+class MembershipRoleChange(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    role: Literal["member", "moderator"]
+
+
+@router.patch("/{ws_id}/members/{user_id}", response_model=WorkspaceMemberRead)
+async def change_member_role(
+    ws_id: UUID,
+    user_id: UUID,
+    payload: MembershipRoleChange,
+    user: Annotated[User, Depends(current_active_user)],
+    session: Annotated[AsyncSession, Depends(get_async_session)],
+) -> dict:
+    """Change the workspace role without revoking membership or changing system permissions."""
+    await _get_workspace(ws_id, session)
+    if not _has_perm(user, "users.manage"):
+        await _require_ws_role(ws_id, user, session, WsRole.MODERATOR)
+    if user_id == user.id:
+        raise HTTPException(403, "Cannot change your own workspace role")
+    member = await session.scalar(
+        select(WorkspaceMember)
+        .where(WorkspaceMember.workspace_id == ws_id, WorkspaceMember.user_id == user_id)
+        .with_for_update(of=WorkspaceMember)
+    )
+    if member is None:
+        raise HTTPException(404, "Workspace member not found")
+    if member.role == WsRole.OWNER.value:
+        raise HTTPException(409, "Cannot change ownership using this action")
+    email = await session.scalar(select(User.email).where(User.id == user_id))
+    member.role = payload.role
+    result = {
+        "id": member.id,
+        "workspace_id": ws_id,
+        "user_id": user_id,
+        "user_email": email,
+        "role": payload.role,
+        "joined_at": member.joined_at,
+    }
+    await session.commit()
+    return result
 
 
 @router.delete("/{ws_id}/members/{user_id}", status_code=204)

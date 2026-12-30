@@ -620,6 +620,16 @@ def localize_help_article_dict(data: dict[str, Any], lang: str) -> dict[str, Any
 # ── Release Notes (English translations by version) ──────────────────────────
 
 RELEASE_NOTES_EN: dict[str, dict[str, str]] = {
+    "0.17.1": {
+        "title": "Personal keys and connected computers",
+        "excerpt": "Manage computers and keys in your profile. Review what the provider will receive before starting a run.",
+        "body_md": (
+            "## What's new in v0.17.1\n\n"
+            "- Manage connected computers and assign models to roles in your profile.\n"
+            "- Administrators can set personal key policies globally and for workspaces, groups and users.\n"
+            "- Before starting a run on a shared Mac, review the terms for using your key or continue without it.\n"
+        ),
+    },
     "0.17.0": {
         "title": "Cloud & Local Emulators and Physical Devices Directory, Coexisting Side-by-Side App Builds & Per-Run Data Reset",
         "excerpt": "Structured the device directory into cloud (workspace-shared) and local (strictly personal) emulators and physical devices, enabled side-by-side installation of multiple builds on the same emulator, and added an explicit per-run data reset toggle while removing session snapshots.",

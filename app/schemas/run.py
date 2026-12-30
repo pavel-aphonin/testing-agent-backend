@@ -44,6 +44,10 @@ class RunCreateV2(BaseModel):
     # Separate explicit option: reset app data/cache/Keychain from previous run before launch
     reset_app_data: bool = False
     local_bundle_id: str | None = Field(None, pattern=r"^[a-zA-Z0-9_.-]{1,200}$")
+    byok_connection: UUID | None = None
+    byok_generation: UUID | None = None
+    byok_model: str | None = Field(None, max_length=128)
+    byok_consent: bool = Field(False, strict=True)
     local_platform: str | None = Field(None, pattern="^(ios|android)$")
     mode: str = Field(default=RunMode.AI.value)
     llm_model_id: UUID | None = None
@@ -81,6 +85,7 @@ class RunRead(BaseModel):
     finished_at: datetime | None = None
     error_message: str | None = None
     stats_json: dict | None = None
+    defect_count: int | None = None
     device_type: str | None = None
     os_version: str | None = None
     app_file_path: str | None = None
@@ -222,6 +227,7 @@ class DeviceConfigRead(BaseModel):
 
 
 class DeviceConfigCreate(BaseModel):
+    is_active: bool = True
     name: str | None = Field(default=None, max_length=200)
     device_kind: DeviceKind = "emulator"
     scope: DeviceScope = "cloud"

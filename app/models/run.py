@@ -47,6 +47,8 @@ class Run(Base):
 
     id: Mapped[UUID] = mapped_column(PG_UUID(as_uuid=True), primary_key=True, default=uuid4)
 
+    byok_selection: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+
     # Owner
     user_id: Mapped[UUID] = mapped_column(
         PG_UUID(as_uuid=True),

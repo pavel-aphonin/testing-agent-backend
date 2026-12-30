@@ -61,23 +61,26 @@ def _extract_supported_modes(node: RunnerNode) -> list[str]:
     return default_supported_modes(node.profile_mode)
 
 
-def _serialize_node(node: RunnerNode, now: datetime | None = None) -> RunnerNodeRead:
+def _serialize_node(
+    node: RunnerNode, now: datetime | None = None, *, owner: bool = True
+) -> RunnerNodeRead:
     ref_now = now or datetime.now(timezone.utc)
     return RunnerNodeRead(
         id=node.id,
         workspace_id=node.workspace_id,
         created_by_id=node.created_by_id,
         name=node.name,
-        token_prefix=node.token_prefix,
+        is_shared=node.is_shared,
+        token_prefix=node.token_prefix if owner else "",
         profile_mode=node.profile_mode,
         status=_compute_effective_status(node, ref_now),
-        hostname=node.hostname,
+        hostname=node.hostname if owner else None,
         os_info=node.os_info,
         chip_name=node.chip_name,
         ram_gb=node.ram_gb,
-        capabilities_json=node.capabilities_json,
+        capabilities_json=node.capabilities_json if owner else None,
         supported_modes=_extract_supported_modes(node),
-        current_run_id=node.current_run_id,
+        current_run_id=node.current_run_id if owner else None,
         last_heartbeat_at=node.last_heartbeat_at,
         is_active=node.is_active,
         created_at=node.created_at,
@@ -121,7 +124,11 @@ async def _ensure_node_access(
     user: User,
     node: RunnerNode,
 ) -> None:
-    if user.is_superuser:
+    if node.created_by_id is not None and node.created_by_id != user.id:
+        raise HTTPException(403, "Only the owner can manage this Mac")
+    if node.created_by_id is None and not user.is_superuser:
+        raise HTTPException(403, "Administrator required")
+    if user.is_superuser and node.workspace_id is None:
         return
     if node.workspace_id is None:
         raise HTTPException(
@@ -140,7 +147,9 @@ async def list_runners(
 ) -> list[RunnerNodeRead]:
     """List runner nodes for the active workspace (plus global nodes for superusers)."""
     ws_id = _resolve_workspace_uuid(workspace_id, x_workspace_id)
-    stmt = select(RunnerNode)
+    stmt = select(RunnerNode).where(
+        or_(RunnerNode.is_shared.is_(True), RunnerNode.created_by_id == user.id)
+    )
 
     if ws_id is not None:
         await require_workspace_membership(session, user, ws_id)
@@ -169,7 +178,7 @@ async def list_runners(
     stmt = stmt.order_by(RunnerNode.created_at.desc())
     nodes = (await session.execute(stmt)).scalars().all()
     now = datetime.now(timezone.utc)
-    return [_serialize_node(n, now) for n in nodes]
+    return [_serialize_node(n, now, owner=n.created_by_id == user.id) for n in nodes]
 
 
 @router.post(
@@ -240,6 +249,7 @@ async def create_runner(
         workspace_id=ws_id,
         created_by_id=user.id,
         name=clean_name,
+        is_shared=ws_id is None,
         token_prefix=token_prefix,
         token_hash=token_hash,
         profile_mode=profile_mode,
@@ -279,13 +289,20 @@ async def update_runner(
     session: Annotated[AsyncSession, Depends(get_async_session)],
 ) -> RunnerNodeRead:
     """Update runner display name, profile mode, or active state."""
-    node = await session.get(RunnerNode, node_id)
+    node = await session.get(RunnerNode, node_id, with_for_update=True)
     if node is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Агент не найден",
         )
     await _ensure_node_access(session, user, node)
+
+    if payload.is_shared is not None:
+        if node.current_run_id is not None and node.is_shared != payload.is_shared:
+            raise HTTPException(409, "Wait for the current run to finish")
+        if node.workspace_id is None or node.created_by_id != user.id:
+            raise HTTPException(403, "Personal workspace runner required")
+        node.is_shared = payload.is_shared
 
     if payload.name is not None:
         clean_name = payload.name.strip()
@@ -323,12 +340,14 @@ async def delete_runner(
     session: Annotated[AsyncSession, Depends(get_async_session)],
 ) -> None:
     """Revoke and delete a runner node."""
-    node = await session.get(RunnerNode, node_id)
+    node = await session.get(RunnerNode, node_id, with_for_update=True)
     if node is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Агент не найден",
         )
     await _ensure_node_access(session, user, node)
+    if node.current_run_id is not None:
+        raise HTTPException(409, "Wait for the current run to finish")
     await session.delete(node)
     await session.commit()
