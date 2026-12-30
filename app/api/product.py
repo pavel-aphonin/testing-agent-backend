@@ -1,9 +1,13 @@
 """Anonymous client counters and a system-admin-only summary."""
 
+import hashlib
+import os
+import secrets
 from collections import deque
 from datetime import UTC, datetime, timedelta
 from time import monotonic
-from typing import Annotated
+from typing import Annotated, Literal
+from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from sqlalchemy import text
@@ -13,12 +17,17 @@ from app.auth.users import current_active_user
 from app.config import settings
 from app.db import get_async_session
 from app.models.user import User
+from app.observability import diagnostics
 from app.observability.performance import WEB_MEASURES, report
 from app.observability.product import count
 
 router = APIRouter(prefix="/api/telemetry", tags=["telemetry"])
 WEB_EVENTS = frozenset(
     {
+        "ws_connected",
+        "ws_closed",
+        "ws_error",
+        "ws_retry",
         "client_error",
         "client_rejection",
         "api_network_error",
@@ -146,9 +155,38 @@ async def summary(
         {"start": start},
     )
     return {
+        "audience": await diagnostics.audience(session, datetime.now(UTC).date()),
         "traffic": [dict(row) for row in traffic.mappings()],
         "enabled": settings.product_analytics_enabled,
         "since_utc": start,
         "counts": [dict(row) for row in result.mappings()],
         "performance": await report(session, start),
     }
+
+
+@router.get("/engineering", include_in_schema=False)
+async def engineering(
+    request: Request,
+    response: Response,
+    session: Annotated[AsyncSession, Depends(get_async_session)],
+    days: Annotated[int, Query(ge=1, le=30)] = 7,
+    trace: Annotated[str, Query(pattern=r"^(?:[a-f0-9]{32})?$")] = "",
+    panel: Literal["routes", "profiles", "windows", "alerts", "events"] = "routes",
+):
+    """Dedicated Grafana read scope. No arbitrary queries or account data."""
+    digest = os.getenv("GRAFANA_READER_SHA256", "")
+    auth = request.headers.get("authorization", "")
+    if not (
+        len(digest) == 64
+        and auth.startswith("Bearer ")
+        and len(auth) == 71
+        and secrets.compare_digest(hashlib.sha256(auth[7:].encode()).hexdigest(), digest)
+    ):
+        raise HTTPException(403)
+    response.headers["Cache-Control"] = "private, no-store"
+    return await diagnostics.engineering(
+        session,
+        datetime.now(UTC).date() - timedelta(days=days - 1),
+        panel,
+        UUID(hex=trace) if trace else None,
+    )

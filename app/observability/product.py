@@ -77,7 +77,9 @@ def latency(ms: float) -> str:
     return "gte_15000"
 
 
-async def count(source: str, events: list[tuple[str, str, str]], samples=()) -> None:
+async def count(
+    source: str, events: list[tuple[str, str, str]], samples=(), diagnostic=None
+) -> None:
     if not settings.product_analytics_enabled or not (events or samples):
         return
     day = datetime.now(UTC).date()
@@ -94,6 +96,10 @@ async def count(source: str, events: list[tuple[str, str, str]], samples=()) -> 
     ]
     try:
         async with asyncio.timeout(1.5), async_session_maker.begin() as session:
+            if diagnostic:
+                from app.observability.diagnostics import save
+
+                await save(session, day, *diagnostic)
             if samples:
                 await session.execute(
                     performance.INSERT, performance.rows_for(day, source, samples)
@@ -124,6 +130,12 @@ async def request_metrics(request, status: int, elapsed: float):
         name = operation(request.method, request.scope["path"])
         label = performance.route_label(request)
         events = [(name, classify(status), latency(elapsed))] if name else []
-        await count("api", events, [(label, status, elapsed)] if label else [])
+        profile = getattr(request.state, "diagnostics", None)
+        await count(
+            "api",
+            events,
+            [(label, status, elapsed)] if label else [],
+            diagnostic=(profile, label, status, elapsed) if profile and label else None,
+        )
     except Exception as exc:  # noqa: BLE001 - telemetry must fail open
         logger.warning("Request metrics unavailable (%s)", type(exc).__name__)

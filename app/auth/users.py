@@ -26,8 +26,16 @@ from app.models.user import User
 bearer_transport = BearerTransport(tokenUrl="auth/jwt/login")
 
 
+class ObservedJWTStrategy(JWTStrategy):
+    async def read_token(self, token, user_manager):
+        user = await super().read_token(token, user_manager)
+        from app.observability.diagnostics import account
+        account(user)
+        return user
+
+
 def get_jwt_strategy() -> JWTStrategy:
-    return JWTStrategy(
+    return ObservedJWTStrategy(
         secret=settings.jwt_secret,
         lifetime_seconds=settings.jwt_access_token_expires_min * 60,
     )

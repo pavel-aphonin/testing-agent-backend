@@ -1121,6 +1121,9 @@ async def expire_demos(request: Request, session: Annotated[AsyncSession, Depend
         raise HTTPException(403, "Scheduler authorization required")
     count = await local_demo.expire(session)
     await session.commit()
+    from app.observability.diagnostics import clean
+    await clean(session)
+    await session.commit()
     return {"deleted": count}
 
 

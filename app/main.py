@@ -25,7 +25,7 @@ from starlette.background import BackgroundTask, BackgroundTasks
 
 from app.api import byok as byok_api
 from app.api import product as product_api
-from app.observability import product
+from app.observability import product, diagnostics
 from app.api import devices as devices_api
 from app.api import agent_settings as agent_settings_api
 from app.api import app_uploads as app_uploads_api
@@ -112,7 +112,7 @@ from app.observability import init_sentry  # noqa: E402
 
 logger = logging.getLogger(__name__)
 
-_EXPECTED_ALEMBIC_HEAD = "20261230_performance"
+_EXPECTED_ALEMBIC_HEAD = "20261230_diagnostics"
 _db_init_lock = asyncio.Lock()
 _db_status: dict[str, str] = {"state": "starting", "detail": ""}
 
@@ -357,6 +357,7 @@ app = FastAPI(
 # race the handler registration.
 from app.errors import register_error_handlers  # noqa: E402
 register_error_handlers(app)
+app.add_middleware(diagnostics.Instrument)
 
 # PER-178: CORS allow_origins from env CSV (CORS_ALLOWED_ORIGINS).
 # Default keeps dev workflow (vite on :3000) unchanged. Prod deploys
@@ -398,6 +399,10 @@ async def _lazy_db_init_middleware(request: Request, call_next):
             _db_status["detail"] = f"{type(exc).__name__}: {exc}"
             logger.warning("Lazy DB init retry failed: %s", exc)
     before_handler = perf_counter()
+    profile = None
+    if settings.product_analytics_enabled and request.method != "OPTIONS" and not request.url.path.startswith(("/health","/api/telemetry/")):
+        profile = diagnostics.Profile.from_request(request,first_request)
+        profile.init = (before_handler-started)*1000
     try:
         response = await call_next(request)
     except Exception:
@@ -407,7 +412,8 @@ async def _lazy_db_init_middleware(request: Request, call_next):
     init_ms = (before_handler - started) * 1000
     # Up to the response headers only. Use the route template, never IDs or query strings.
     response.headers.append("Server-Timing", f"app;dur={elapsed:.1f}, dbinit;dur={init_ms:.1f}")
-    if settings.product_analytics_enabled:
+    if profile:
+        response.headers["X-Trace-Id"] = profile.trace_id.hex
         task = BackgroundTask(product.request_metrics, request, response.status_code, elapsed)
         response.background = BackgroundTasks([response.background, task] if response.background else [task])
     if first_request or elapsed >= 500:

@@ -5,6 +5,28 @@ from datetime import UTC, datetime
 
 RELEASES = [
     {
+        "version": "0.17.10",
+        "released_at": datetime(2026, 12, 30, 19, 28, tzinfo=UTC),
+        "ru": {
+            "title": "Трассировка и активная аудитория",
+            "excerpt": "Системные администраторы видят активные аккаунты и возвраты через 1, 7 и 30 дней.",
+            "body_md": (
+                '- В метриках добавлены долгие задачи браузера и соединения WebSocket.\n'
+                '- Запросы браузера и сервера можно сопоставить по идентификатору трассировки.\n'
+                '- Администраторы получают уведомления об ошибках API и повторяющихся задержках.'
+            ),
+        },
+        "en": {
+            "title": "Tracing and active accounts",
+            "excerpt": "System administrators can review account activity and returns after 1, 7 and 30 days.",
+            "body_md": (
+                '- Metrics cover browser long tasks and WebSocket connections.\n'
+                '- Match browser requests to server profiles by trace ID.\n'
+                '- Administrators receive alerts for API failures and repeated slow responses.'
+            ),
+        },
+    },
+    {
         "version": "0.17.9",
         "released_at": datetime(2026, 12, 30, 19, 8, tzinfo=UTC),
         "ru": {

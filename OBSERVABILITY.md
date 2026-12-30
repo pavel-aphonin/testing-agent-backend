@@ -54,3 +54,32 @@ Only completed batches contribute. A missing measurement is not a zero.
 To verify a production activation set SENTRY_VERIFY_RELEASE to the exact new
 API version before deployment. Only the seeding instance attempts the check.
 Remove the variable after verification. It has no effect on later releases.
+
+## 0.17.10 — backend diagnostics
+
+Product analytics enables templated HTTP request profiles (excluding instrumentation,
+health, preflight, docs and unsupported verbs) and WebSocket summaries at disconnect.
+Use the Grafana stack in testing-agent-infra/grafana-markov. Set only the SHA-256
+hex digest of its 64-character random reader token in GRAFANA_READER_SHA256.
+No database access or end-user credentials are needed in Grafana. The bearer
+reader can only retrieve engineering summaries from /api/telemetry/engineering.
+Empty or missing secrets fail closed. Traces are diagnostic labels only, never
+authentication. Search by the 32 hex digits of a web trace for 24 hours.
+
+Profiles contain elapsed time until response headers, first-request status, database
+startup, successful statement durations and query counts. Stack samples use the
+async task's await chain every 50 ms (up to 100 samples, top eight stacks).
+They show waits, not process CPU. No arguments, SQL, locals, WebSocket frames, raw URLs
+or query strings are stored. Serverless upstream rejections cannot be measured here.
+The daily demo cleanup job also expires profiles older than 24 hours, incident buckets
+older than 30 days and daily pseudonyms older than 90 days. Physical retention may
+extend to the next successful cron. HTTP 5xx on first hit, 3+ requests at or above
+3 seconds or 3+ abnormal socket exits trigger admin bell notifications per route
+per fixed UTC quarter-hour. They depend on a live API and database.
+
+DAU, WAU and MAU count distinct authenticated accounts active in rolling calendar
+windows including today UTC. No anonymous tracking. Exclude common background polling.
+Day N retention counts exact returns after first observed activity in the 90-day window,
+excluding incomplete days. Rotating JWT_SECRET resets the pseudonym namespace.
+These internal rows are pseudonymous. Neither Grafana nor the public collector
+can access the actor column. Aggregates are only visible to system administrators.
