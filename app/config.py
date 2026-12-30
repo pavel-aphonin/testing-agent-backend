@@ -251,15 +251,16 @@ class Settings(BaseSettings):
         )
         return str(fallback)
 
+    product_analytics_enabled: bool = False
+
     # PER-183: Sentry / observability.
     # Lazy init — when ``sentry_dsn`` is empty (default) the SDK is
     # never started and the app behaves exactly as before. Dev / on-prem
     # installs without a Sentry org need no extra configuration.
     # ``sentry_environment`` segments the issue feed (dev / staging /
-    # prod); ``sentry_release`` is the git SHA shipped from the build
-    # so stack traces in Sentry can be linked back to a specific commit.
+    # prod). By default the release follows the API version.
     sentry_dsn: str = ""
-    sentry_environment: str = "dev"
+    sentry_environment: str = ""
     sentry_release: str = ""
     # Trace sample rate is 0 by default — we ship the error tracking now
     # and turn on performance monitoring as a follow-up. Anything > 0

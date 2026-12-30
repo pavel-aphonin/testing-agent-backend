@@ -39,6 +39,7 @@ from app.models.device_config import DeviceConfig
 from app.models.run import Edge, Run, RunStatus, Screen
 from app.models.runner_node import RunnerNode
 from app.models.user import User
+from app.observability.product import run_transition
 from app.redis_bus import get_redis, publish_run_event
 from app.schemas.run import (
     DiscoveredDeviceItem,
@@ -751,12 +752,14 @@ async def claim_next_pending_run(
         return None
 
     now = datetime.now(timezone.utc)
+    previous_status = run.status
     run.status = RunStatus.RUNNING.value
     run.started_at = now
     if auth.node is not None:
         auth.node.current_run_id = run.id
         auth.node.status = "busy"
     await session.commit()
+    await run_transition(previous_status, run.status)
     await session.refresh(run)
 
     # Tell anyone watching that the run started.
@@ -1151,6 +1154,7 @@ async def _accept_events(run_id, events, sequence, auth, session):
         run.demo_sequence = sequence
     elif sequence is not None:
         raise HTTPException(422, "Local demo required")
+    previous_status = run.status
     messages = []
     for event in events:
         if run.demo_sequence is not None:
@@ -1159,6 +1163,7 @@ async def _accept_events(run_id, events, sequence, auth, session):
                 raise HTTPException(422, "Invalid local event")
         messages.append(await _apply_event(run, event, auth, session))
     await session.commit()
+    await run_transition(previous_status, run.status)
     for message in messages:
         await _safe_publish_run_event(str(run_id), message)
     pending_ops = await _collect_pending_device_ops(session, auth)

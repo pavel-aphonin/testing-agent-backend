@@ -30,6 +30,7 @@ from app.models.defect import DefectModel
 from app.models.run import Edge, Run, RunStatus, Screen
 from app.models.runner_node import RunnerNode
 from app.models.user import User
+from app.observability.product import run_transition
 from app.services.blob_storage import load_upload_meta
 from app.schemas.pagination import (
     DEFAULT_PER_PAGE,
@@ -948,6 +949,7 @@ async def cancel_run(
         return {"status": run.status, "message": "already terminal"}
 
     from datetime import datetime, timezone
+    previous_status = run.status
     run.status = RunStatus.CANCELLED.value
     run.finished_at = datetime.now(timezone.utc)
     await session.execute(
@@ -956,6 +958,7 @@ async def cancel_run(
         .values(current_run_id=None, status="online")
     )
     await session.commit()
+    await run_transition(previous_status, run.status)
 
     # Broadcast so subscribed UIs see the status flip immediately.
     from app.redis_bus import publish_run_event
@@ -992,6 +995,7 @@ async def delete_run(
     if run.status in active:
         from datetime import datetime, timezone
         from app.redis_bus import publish_run_event
+        previous_status = run.status
         run.status = RunStatus.CANCELLED.value
         run.finished_at = datetime.now(timezone.utc)
         await session.execute(
@@ -1000,6 +1004,7 @@ async def delete_run(
             .values(current_run_id=None, status="online")
         )
         await session.commit()
+        await run_transition(previous_status, run.status)
         await publish_run_event(
             str(run.id),
             {

@@ -5,6 +5,30 @@ from datetime import UTC, datetime
 
 RELEASES = [
     {
+        "version": "0.17.8",
+        "released_at": datetime(2026, 12, 30, 17, 4, tzinfo=UTC),
+        "ru": {
+            "title": "Метрики продукта и диагностика ошибок",
+            "excerpt": "Системный администратор может посмотреть сводку по входам, запускам и результатам.",
+            "body_md": (
+                "- В настройках появилась сводка за сегодня, 7 и 30 дней.\n"
+                "- Действия в интерфейсе и ответы сервера учитываются отдельно. "
+                "Счётчики не содержат идентификаторов пользователей.\n"
+                "- Для диагностики ошибок сайта и сервера можно подключить Sentry."
+            ),
+        },
+        "en": {
+            "title": "Product metrics and error diagnostics",
+            "excerpt": "System administrators can review sign-ins, runs and results.",
+            "body_md": (
+                "- Settings now includes a summary for today, 7 days or 30 days.\n"
+                "- Interface actions and server responses are counted separately. "
+                "The counters contain no user identifiers.\n"
+                "- Sentry can be configured to diagnose web and server errors."
+            ),
+        },
+    },
+    {
         "version": "0.17.7",
         "released_at": datetime(2026, 12, 30, 16, 35, tzinfo=UTC),
         "ru": {

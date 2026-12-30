@@ -1,6 +1,6 @@
 [project]
 name = "testing-agent-backend"
-version = "0.17.7"
+version = "0.17.8"
 description = "FastAPI backend for Testing Agent"
 requires-python = ">=3.11"
 dependencies = [
@@ -27,7 +27,7 @@ dependencies = [
     "PyPDF2>=3.0.0",
     "odfpy>=1.4.0",
     "python-json-logger>=3.0.0",
-    "sentry-sdk[fastapi]>=2.18.0",
+    "sentry-sdk[fastapi]>=3.1.0,<4",
 ]
 
 [tool.ruff]

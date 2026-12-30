@@ -21,7 +21,11 @@ from app.api import admin_users as admin_users_api
 from app.api import assistant as assistant_api
 from app.api import roles as roles_api
 from app.api import defects as defects_api
+from starlette.background import BackgroundTask, BackgroundTasks
+
 from app.api import byok as byok_api
+from app.api import product as product_api
+from app.observability import product
 from app.api import devices as devices_api
 from app.api import agent_settings as agent_settings_api
 from app.api import app_uploads as app_uploads_api
@@ -104,22 +108,11 @@ from app.logging_config import setup_logging  # noqa: E402
 
 setup_logging()
 
-# PER-183: start Sentry as soon as logging is wired but before any
-# request handler can fire. No-op when SENTRY_DSN is empty (the
-# common dev / on-prem case). Imported after setup_logging so the
-# "Sentry enabled/disabled" line lands on the right handler.
 from app.observability import init_sentry  # noqa: E402
-
-init_sentry(
-    settings.sentry_dsn,
-    environment=settings.sentry_environment,
-    release=settings.sentry_release,
-    traces_sample_rate=settings.sentry_traces_sample_rate,
-)
 
 logger = logging.getLogger(__name__)
 
-_EXPECTED_ALEMBIC_HEAD = "20261230_help_editor"
+_EXPECTED_ALEMBIC_HEAD = "20261230_product_counts"
 _db_init_lock = asyncio.Lock()
 _db_status: dict[str, str] = {"state": "starting", "detail": ""}
 
@@ -142,6 +135,12 @@ def _resolve_app_version() -> str:
 
 
 APP_VERSION = _resolve_app_version()
+init_sentry(
+    settings.sentry_dsn,
+    environment=settings.sentry_environment or os.getenv("VERCEL_ENV") or settings.deployment_mode,
+    release=settings.sentry_release or f"markov-api@{APP_VERSION}",
+    traces_sample_rate=settings.sentry_traces_sample_rate,
+)
 _PG_BOOTSTRAP_ADVISORY_LOCK_ID = 88472016
 
 
@@ -392,11 +391,24 @@ async def _lazy_db_init_middleware(request: Request, call_next):
             _db_status["detail"] = f"{type(exc).__name__}: {exc}"
             logger.warning("Lazy DB init retry failed: %s", exc)
     before_handler = perf_counter()
-    response = await call_next(request)
+    try:
+        response = await call_next(request)
+    except Exception:
+        name = product.operation(request.method, request.scope["path"])
+        if settings.product_analytics_enabled and name:
+            await product.count("api", [(name, "error", product.latency((perf_counter() - started) * 1000))])
+        raise
     elapsed = (perf_counter() - started) * 1000
     init_ms = (before_handler - started) * 1000
     # Up to the response headers only. Use the route template, never IDs or query strings.
     response.headers.append("Server-Timing", f"app;dur={elapsed:.1f}, dbinit;dur={init_ms:.1f}")
+    if settings.product_analytics_enabled:
+        name = product.operation(request.method, request.scope["path"])
+        if name:
+            task = BackgroundTask(product.count, "api", [
+                (name, product.classify(response.status_code), product.latency(elapsed)),
+            ])
+            response.background = BackgroundTasks([response.background, task] if response.background else [task])
     if first_request or elapsed >= 500:
         logger.info(
             "API request first=%s method=%s route=%s status=%d app_ms=%.1f db_init_ms=%.1f",
@@ -675,6 +687,7 @@ app.include_router(module_assignments_api.router)
 app.include_router(internal_module_assignments_api.router)
 app.include_router(agent_settings_api.router)
 app.include_router(byok_api.router)
+app.include_router(product_api.router)
 app.include_router(profile_api.router)
 app.include_router(internal_runs_api.router)
 # PER-163: host-services launcher config endpoint

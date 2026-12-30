@@ -1,32 +1,61 @@
-"""PER-183: lazy Sentry init.
-
-Why a separate module and not a one-liner in ``main.py``:
-    * The DSN-empty branch is the **common** case (dev, on-prem with
-      no Sentry org). Wrapping the call in an explicit ``init_sentry``
-      function keeps the logging — "Sentry disabled" vs "Sentry init
-      for <env> @ <release>" — in one place instead of scattered.
-    * The FastAPI integration is the only one we ship today, but the
-      function signature is generic so adding Celery / Redis / etc.
-      later doesn't change callers.
-    * Tests can monkeypatch ``init_sentry`` to a no-op without having
-      to mock the SDK itself.
-
-The SDK is imported at module-import time so a broken install fails
-loudly at boot rather than silently swallowing exceptions because
-``import sentry_sdk`` failed deep inside a request handler.
-"""
+"""Optional error reporting. Only source locations and controlled labels leave the API."""
 
 from __future__ import annotations
 
 import logging
+import re
 
 import sentry_sdk
 from sentry_sdk.integrations.asyncio import AsyncioIntegration
 from sentry_sdk.integrations.logging import LoggingIntegration
 
 logger = logging.getLogger(__name__)
-
 _initialised = False
+
+
+def _symbol(value: object) -> str:
+    return value if isinstance(value, str) and re.fullmatch(r"[\w.<>]{1,128}", value) else "unknown"
+
+
+def _safe_event(event, hint):
+    # Rebuild rather than redact: exception messages, SQL parameters, headers,
+    # locals, arbitrary log extras, attachments and breadcrumbs are untrusted.
+    hint.pop("attachments", None)
+    clean = {
+        k: event[k]
+        for k in ("event_id", "timestamp", "platform", "level", "environment", "release")
+        if k in event
+    }
+    clean["tags"] = {"service": "markov-api"}
+    values = []
+    for exc in (event.get("exception") or {}).get("values", []):
+        frames = []
+        for f in (exc.get("stacktrace") or {}).get("frames", []):
+            frames.append(
+                {
+                    "module": _symbol(f.get("module")),
+                    "function": _symbol(f.get("function")),
+                    "lineno": f.get("lineno"),
+                    "in_app": bool(f.get("in_app")),
+                }
+            )
+        values.append({"type": _symbol(exc.get("type")), "stacktrace": {"frames": frames}})
+    if values:
+        clean["exception"] = {"values": values}
+    else:
+        # Preserve grouping for log-only errors without forwarding free text.
+        clean["message"] = "Server error in " + _symbol(event.get("logger"))
+    return clean
+
+
+def _safe_span(span, hint):
+    attributes = span.get("attributes") or {}
+    op = attributes.get("sentry.op")
+    if op not in ("http.server", "http.client", "db", "middleware.starlette", "function"):
+        op = "other"
+    span["name"] = op
+    span["attributes"] = {"sentry.op": op}
+    return span
 
 
 def init_sentry(
@@ -36,59 +65,48 @@ def init_sentry(
     release: str = "",
     traces_sample_rate: float = 0.0,
 ) -> bool:
-    """Start the Sentry SDK if ``dsn`` is non-empty. No-op otherwise.
-
-    Returns ``True`` when the SDK was actually started, ``False``
-    otherwise — callers can use this to log a one-liner so operators
-    notice "Sentry isn't on" without trawling startup logs.
-
-    Idempotent: a second call with the same args is a no-op (the SDK
-    itself would tolerate re-init but we'd double-log the "Sentry
-    enabled" line, which is noisy in tests that import main several
-    times).
-    """
     global _initialised
     if _initialised:
         return True
-
     if not dsn or not dsn.strip():
-        logger.info(
-            "Sentry disabled (SENTRY_DSN not set). Unhandled exceptions "
-            "will still hit the logs but won't be tracked centrally.",
-        )
         return False
-
-    # ``LoggingIntegration`` ships any ``logger.error(...)`` (and worse)
-    # as a Sentry event automatically — saves having to scatter
-    # ``capture_exception`` calls across the codebase. ``event_level``
-    # sits at ERROR so warnings stay informational; bump to WARNING in
-    # an env where warnings indicate something the on-call should see.
-    sentry_logging = LoggingIntegration(
-        level=logging.INFO,
-        event_level=logging.ERROR,
-    )
-
-    sentry_sdk.init(
-        dsn=dsn,
-        environment=environment,
-        release=release or None,  # ``""`` would tag releases as the empty string
-        traces_sample_rate=traces_sample_rate,
-        # FastAPI integration is auto-detected from the installed
-        # extras, so we don't need to list it explicitly. Asyncio
-        # integration links context across ``await`` boundaries so
-        # the request that produced an exception still carries
-        # through into the Sentry event.
-        integrations=[sentry_logging, AsyncioIntegration()],
-        # Don't try to be clever about PII — leave the default
-        # (``send_default_pii=False``) so we never leak request
-        # bodies / headers until the PII-scrubbing follow-up lands.
-        send_default_pii=False,
-    )
+    try:
+        sentry_sdk.init(
+            dsn=dsn.strip(),
+            environment=environment,
+            release=release or None,
+            traces_sample_rate=traces_sample_rate,
+            trace_propagation_targets=[],
+            integrations=[
+                LoggingIntegration(level=None, event_level=logging.ERROR),
+                AsyncioIntegration(),
+            ],
+            data_collection={
+                "user_info": False,
+                "cookies": {"mode": "off"},
+                "http_headers": {"request": {"mode": "off"}},
+                "http_bodies": [],
+                "url_query_params": {"mode": "off"},
+                "gen_ai": {"inputs": False, "outputs": False},
+                "mcp": {"inputs": False, "outputs": False},
+                "graphql": {"document": False, "variables": False},
+                "database_query_data": False,
+                "stack_frame_variables": False,
+                "frame_context_lines": 0,
+                "queues": False,
+            },
+            max_request_body_size="never",
+            auto_session_tracking=False,
+            max_breadcrumbs=0,
+            before_send=_safe_event,
+            before_send_span=_safe_span,
+            before_send_log=lambda *_: None,
+            before_send_metric=lambda *_: None,
+        )
+    except Exception as exc:  # noqa: BLE001 - optional diagnostics must fail open
+        # Do not print even an invalid DSN. Observability cannot block sign-in.
+        logger.warning("Sentry initialization failed (%s)", type(exc).__name__)
+        return False
     _initialised = True
-    logger.info(
-        "Sentry enabled (env=%s, release=%s, traces_sample_rate=%s)",
-        environment,
-        release or "<unset>",
-        traces_sample_rate,
-    )
+    logger.info("Sentry enabled (env=%s, release=%s)", environment, release)
     return True
