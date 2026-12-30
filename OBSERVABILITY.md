@@ -34,3 +34,23 @@ environment. Inspect the delivered exception type, release and source positions,
 and verify that test data from the message, URL, credentials and attachment is absent.
 Replays, raw logs and profiling are off. Leave SENTRY_TRACES_SAMPLE_RATE at zero
 unless the trace payload and quota have been separately reviewed.
+
+## Performance
+
+The system administrator report includes daily API traffic and status counts and
+the performance_counts distribution. Only registered route templates are labels.
+Unmatched HTTP requests share a fixed label. Health checks, documentation,
+the collector, OPTIONS, and WebSockets are outside the API measurements.
+API timings stop when response headers become available in the application.
+The browser times the Axios client independently. Never subtract their percentiles.
+
+The maximum is measured in whole milliseconds. CLS is stored in thousandths.
+Percentiles use the nearest rank and the upper edge of a two-significant-digit
+bucket capped at the maximum. The primary distributions are computed across
+the entire selected interval, never as averages of daily percentiles.
+Browser Web Vitals depend on browser support, visibility and interactions.
+Only completed batches contribute. A missing measurement is not a zero.
+
+To verify a production activation set SENTRY_VERIFY_RELEASE to the exact new
+API version before deployment. Only the seeding instance attempts the check.
+Remove the variable after verification. It has no effect on later releases.

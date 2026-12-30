@@ -112,7 +112,7 @@ from app.observability import init_sentry  # noqa: E402
 
 logger = logging.getLogger(__name__)
 
-_EXPECTED_ALEMBIC_HEAD = "20261230_product_counts"
+_EXPECTED_ALEMBIC_HEAD = "20261230_performance"
 _db_init_lock = asyncio.Lock()
 _db_status: dict[str, str] = {"state": "starting", "detail": ""}
 
@@ -224,6 +224,7 @@ async def _initialize_database_if_needed() -> None:
             return
 
         # 2. Serialize concurrent serverless cold-boots via Postgres advisory lock
+        seeded = False
         raw_mig_url = (
             os.environ.get("DATABASE_URL_UNPOOLED")
             or os.environ.get("POSTGRES_URL_NON_POOLING")
@@ -271,6 +272,7 @@ async def _initialize_database_if_needed() -> None:
                         await seed_demo_apps()
                         await seed_help_articles()
                         await seed_release_notes()
+                        seeded = True
                 finally:
                     try:
                         await lock_conn.execute(
@@ -285,6 +287,11 @@ async def _initialize_database_if_needed() -> None:
 
         _db_status["state"] = "ok"
         _db_status["detail"] = _EXPECTED_ALEMBIC_HEAD
+        # Only the worker that published the selected release runs the check.
+        # No public debug route, user action or exception in a live request.
+        if seeded and os.getenv("SENTRY_VERIFY_RELEASE") == APP_VERSION and settings.sentry_dsn:
+            from app.observability.sentry import verify_release
+            await asyncio.to_thread(verify_release)
 
 
 @asynccontextmanager
@@ -394,21 +401,15 @@ async def _lazy_db_init_middleware(request: Request, call_next):
     try:
         response = await call_next(request)
     except Exception:
-        name = product.operation(request.method, request.scope["path"])
-        if settings.product_analytics_enabled and name:
-            await product.count("api", [(name, "error", product.latency((perf_counter() - started) * 1000))])
+        await product.request_metrics(request, 500, (perf_counter() - started) * 1000)
         raise
     elapsed = (perf_counter() - started) * 1000
     init_ms = (before_handler - started) * 1000
     # Up to the response headers only. Use the route template, never IDs or query strings.
     response.headers.append("Server-Timing", f"app;dur={elapsed:.1f}, dbinit;dur={init_ms:.1f}")
     if settings.product_analytics_enabled:
-        name = product.operation(request.method, request.scope["path"])
-        if name:
-            task = BackgroundTask(product.count, "api", [
-                (name, product.classify(response.status_code), product.latency(elapsed)),
-            ])
-            response.background = BackgroundTasks([response.background, task] if response.background else [task])
+        task = BackgroundTask(product.request_metrics, request, response.status_code, elapsed)
+        response.background = BackgroundTasks([response.background, task] if response.background else [task])
     if first_request or elapsed >= 500:
         logger.info(
             "API request first=%s method=%s route=%s status=%d app_ms=%.1f db_init_ms=%.1f",

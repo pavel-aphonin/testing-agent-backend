@@ -110,3 +110,21 @@ def init_sentry(
     _initialised = True
     logger.info("Sentry enabled (env=%s, release=%s)", environment, release)
     return True
+
+
+class MarkovApiVerification(Exception):
+    """Controlled deployment check, separate from application failures."""
+
+
+def verify_release():
+    if not _initialised:
+        return
+    try:
+        try:
+            raise MarkovApiVerification()
+        except MarkovApiVerification as check:
+            event_id = sentry_sdk.capture_exception(check)
+        sentry_sdk.flush(timeout=3)
+        logger.info("Sentry verification event %s", event_id)
+    except Exception as exc:  # noqa: BLE001 - telemetry must fail open
+        logger.warning("Sentry verification unavailable (%s)", type(exc).__name__)

@@ -5,6 +5,28 @@ from datetime import UTC, datetime
 
 RELEASES = [
     {
+        "version": "0.17.9",
+        "released_at": datetime(2026, 12, 30, 19, 8, tzinfo=UTC),
+        "ru": {
+            "title": "Скорость интерфейса и диагностика API",
+            "excerpt": "В метриках продукта появились графики активности, скорости страниц и ответов API.",
+            "body_md": (
+                "- В настройках можно сравнить посещаемость разделов, входы и запуски за выбранный период.\n"
+                "- Для запросов видны коды ответа, число измерений, перцентили и максимальное время.\n"
+                "- Ошибки браузера и сервера отправляются в отдельные проекты Sentry без текста форм и ключей."
+            ),
+        },
+        "en": {
+            "title": "Interface speed and API diagnostics",
+            "excerpt": "Product metrics now chart activity, page performance and API responses.",
+            "body_md": (
+                "- Compare section views, sign-ins and runs for the selected period in Settings.\n"
+                "- Review status codes, sample counts, percentiles and peak response times.\n"
+                "- Browser and server errors go to separate Sentry projects without form contents or keys."
+            ),
+        },
+    },
+    {
         "version": "0.17.8",
         "released_at": datetime(2026, 12, 30, 17, 4, tzinfo=UTC),
         "ru": {

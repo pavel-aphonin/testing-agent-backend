@@ -13,11 +13,17 @@ from app.auth.users import current_active_user
 from app.config import settings
 from app.db import get_async_session
 from app.models.user import User
+from app.observability.performance import WEB_MEASURES, report
 from app.observability.product import count
 
 router = APIRouter(prefix="/api/telemetry", tags=["telemetry"])
 WEB_EVENTS = frozenset(
     {
+        "client_error",
+        "client_rejection",
+        "api_network_error",
+        "api_server_error",
+        "api_timeout",
         "landing_viewed",
         "login_clicked",
         "access_opened",
@@ -40,6 +46,38 @@ WEB_EVENTS = frozenset(
         "export_clicked",
     }
 )
+WEB_EVENTS |= frozenset(
+    "view_" + name
+    for name in [
+        "runs",
+        "progress",
+        "results",
+        "dashboard",
+        "templates",
+        "packages",
+        "settings",
+        "profile",
+        "byok",
+        "help",
+        "releases",
+        "prompts",
+        "scenarios",
+        "knowledge",
+        "feedback",
+        "test_data",
+        "users",
+        "models",
+        "assignments",
+        "devices",
+        "dictionaries",
+        "runners",
+        "members",
+        "store",
+        "apps",
+        "admin_apps",
+        "other",
+    ]
+)
 # Cap the total public write rate per process. No IP or visitor registry.
 _recent: deque[float] = deque(maxlen=240)
 
@@ -58,13 +96,25 @@ async def collect(request: Request):
             raise HTTPException(413)
         body.extend(part)
     names = body.decode("ascii", errors="replace").split(",")
-    if len(names) > 12 or any(name not in WEB_EVENTS for name in names):
+    if len(names) > 12:
         raise HTTPException(400)
+    events, samples = [], []
+    for name in names:
+        if name in WEB_EVENTS:
+            events.append((name, "observed", "none"))
+            continue
+        measure, _, raw = name.partition(":")
+        if measure not in WEB_MEASURES or not raw.isdecimal() or len(raw) > 7 or int(raw) > 3600000:
+            raise HTTPException(400)
+        samples.append((measure, 0, int(raw)))
     now = monotonic()
     if len(_recent) == _recent.maxlen and now - _recent[0] < 60:
         raise HTTPException(429)
     _recent.append(now)
-    await count("web", [(name, "observed", "none") for name in names])
+    if samples:
+        await count("web", events, samples)
+    else:
+        await count("web", events)
     return Response(status_code=204)
 
 
@@ -86,8 +136,19 @@ async def summary(
     """),
         {"start": start},
     )
+    traffic = await session.execute(
+        text("""
+        SELECT day, SUM(total)::bigint AS requests,
+               COALESCE(SUM(total) FILTER (WHERE status >= 500), 0)::bigint AS errors
+        FROM performance_counts WHERE day >= :start AND source = 'api'
+        GROUP BY day ORDER BY day
+    """),
+        {"start": start},
+    )
     return {
+        "traffic": [dict(row) for row in traffic.mappings()],
         "enabled": settings.product_analytics_enabled,
         "since_utc": start,
         "counts": [dict(row) for row in result.mappings()],
+        "performance": await report(session, start),
     }

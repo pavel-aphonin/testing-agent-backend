@@ -93,3 +93,50 @@ def test_duplicate_status_ignored(monkeypatch):
     asyncio.run(product.run_transition("completed", "completed"))
     asyncio.run(product.run_transition("running", "completed"))
     write.assert_awaited_once_with("api", [("run_completed", "ok", "none")])
+
+
+def test_performance_distribution_and_peak():
+    from app.observability.performance import rows_for, summarize
+
+    rows = rows_for(
+        None, "api", [("GET /example", 200, 112)] * 95 + [("GET /example", 503, 9801)] * 5
+    )
+    result = summarize([SimpleNamespace(**row) for row in rows])[0]
+    assert result["total"] == 100
+    assert result["p95"] == 120
+    assert result["p99"] == result["max"] == 9801
+    assert result["statuses"] == {200: 95, 503: 5}
+
+
+def test_measurements_accept_only_bounded_numbers(monkeypatch):
+    app = FastAPI()
+    app.include_router(api.router)
+    origin = "https://web.example.org"
+    monkeypatch.setattr(api.settings, "cors_allowed_origins_csv", origin)
+    monkeypatch.setattr(api.settings, "product_analytics_enabled", True)
+    monkeypatch.setattr(api, "_recent", api.deque(maxlen=10))
+    write = AsyncMock()
+    monkeypatch.setattr(api, "count", write)
+
+    async def check():
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app),
+            base_url=origin,
+            headers={"Origin": origin, "Content-Type": "text/plain"},
+        ) as client:
+            url = "/api/telemetry/web"
+            for invalid in [
+                "INP:-1",
+                "view_secret",
+                "CLS:99999999",
+                "INP:NaN",
+                "id:42",
+                "LCP:22,view_123",
+            ]:
+                assert (await client.post(url, content=invalid)).status_code == 400
+            assert (await client.post(url, content="view_help,CLS:0,TTFB:17")).status_code == 204
+            write.assert_awaited_once_with(
+                "web", [("view_help", "observed", "none")], [("CLS", 0, 0), ("TTFB", 0, 17)]
+            )
+
+    asyncio.run(check())
