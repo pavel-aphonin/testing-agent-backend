@@ -5,6 +5,26 @@ from datetime import UTC, datetime
 
 RELEASES = [
     {
+        "version": "0.17.12",
+        "released_at": datetime(2026, 12, 30, 20, 1, tzinfo=UTC),
+        "ru": {
+            "title": "Быстрее открывается форма входа",
+            "excerpt": "Для входа больше не нужно загружать весь интерфейс кабинета.",
+            "body_md": (
+                '- Меню выбора темы загружается при первом обращении. Форма доступна до загрузки диагностики.\n'
+                '- При смене версии сохраняются скрипты и стили предыдущей сборки для уже открытых страниц.'
+            ),
+        },
+        "en": {
+            "title": "Faster sign-in page",
+            "excerpt": "The sign-in form can open before the full workspace loads.",
+            "body_md": (
+                '- The theme menu loads on demand. The form is available before diagnostics finish loading.\n'
+                '- The previous release’s scripts and styles remain available to open tabs during an update.'
+            ),
+        },
+    },
+    {
         "version": "0.17.11",
         "released_at": datetime(2026, 12, 30, 19, 43, tzinfo=UTC),
         "ru": {
