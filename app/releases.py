@@ -5,6 +5,26 @@ from datetime import UTC, datetime
 
 RELEASES = [
     {
+        "version": "0.17.16",
+        "released_at": datetime(2026, 12, 30, 21, 9, tzinfo=UTC),
+        "ru": {
+            "title": "Повторное открытие без лишнего ожидания",
+            "excerpt": "Страница входа и дашборд быстрее открываются повторно на медленном соединении.",
+            "body_md": (
+                '- Браузер может повторно использовать общую оболочку страницы в течение минуты. Данные аккаунта в неё не входят.\n'
+                '- Российский сервер проверяет обновление страницы в фоне.'
+            ),
+        },
+        "en": {
+            "title": "Less waiting when reopening pages",
+            "excerpt": "The sign-in page and dashboard reopen faster on slow connections.",
+            "body_md": (
+                '- The browser can reuse the shared page shell for one minute. It contains no account data.\n'
+                '- The Russian server checks for page updates in the background.'
+            ),
+        },
+    },
+    {
         "version": "0.17.15",
         "released_at": datetime(2026, 12, 30, 20, 40, tzinfo=UTC),
         "ru": {
