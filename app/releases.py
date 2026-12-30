@@ -5,6 +5,29 @@ from datetime import UTC, datetime
 
 RELEASES = [
     {
+        "version": "0.17.7",
+        "released_at": datetime(2026, 12, 30, 16, 35, tzinfo=UTC),
+        "ru": {
+            "title": "Быстрый старт и повторная загрузка страницы входа",
+            "excerpt": "Форма входа загружает меньше кода и помогает восстановить соединение.",
+            "body_md": (
+                "- Компоненты рабочего пространства загружаются отдельно от формы входа.\n"
+                "- Если загрузка затянулась, можно повторить попытку или открыть ссылку из Telegram "
+                "во внешнем браузере.\n"
+                "- Статические файлы приложения для России доступны через Selectel."
+            ),
+        },
+        "en": {
+            "title": "Faster startup and sign-in recovery",
+            "excerpt": "The sign-in page downloads less code and helps you recover on a slow connection.",
+            "body_md": (
+                "- Workspace components load separately from the sign-in form.\n"
+                "- If loading stalls, retry or open the link from Telegram in your browser.\n"
+                "- Static web assets are available through Selectel in Russia."
+            ),
+        },
+    },
+    {
         "version": "0.17.6",
         "released_at": datetime(2026, 12, 30, 16, 11, tzinfo=UTC),
         "ru": {
