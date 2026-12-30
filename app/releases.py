@@ -5,6 +5,26 @@ from datetime import UTC, datetime
 
 RELEASES = [
     {
+        "version": "0.17.11",
+        "released_at": datetime(2026, 12, 30, 19, 43, tzinfo=UTC),
+        "ru": {
+            "title": "Диагностика загрузки страницы",
+            "excerpt": "Причину задержки можно уточнить даже при зависании до запуска приложения.",
+            "body_md": (
+                '- Фиксируем ошибки и превышение восьми секунд ожидания на стартовой заставке.\n'
+                '- При открытии страницы измеряем время загрузки самого медленного ресурса без передачи его адреса.'
+            ),
+        },
+        "en": {
+            "title": "Page startup diagnostics",
+            "excerpt": "Investigate delays even when the application stalls before it starts.",
+            "body_md": (
+                '- Report startup failures and waits exceeding eight seconds on the splash screen.\n'
+                '- Measure the slowest startup resource without sending its address.'
+            ),
+        },
+    },
+    {
         "version": "0.17.10",
         "released_at": datetime(2026, 12, 30, 19, 28, tzinfo=UTC),
         "ru": {
