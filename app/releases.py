@@ -5,6 +5,26 @@ from datetime import UTC, datetime
 
 RELEASES = [
     {
+        "version": "0.17.13",
+        "released_at": datetime(2026, 12, 30, 20, 10, tzinfo=UTC),
+        "ru": {
+            "title": "Стабильнее вход во встроенных браузерах",
+            "excerpt": "Устранена лишняя перезагрузка страницы при переходах в WebKit.",
+            "body_md": (
+                '- Прерывание загрузки диагностики больше не отменяет переход.\n'
+                '- При сбое загрузки меню темы можно сменить тему без потери введённых данных.'
+            ),
+        },
+        "en": {
+            "title": "More reliable sign-in in embedded browsers",
+            "excerpt": "Fixed an unwanted page reload during WebKit navigation.",
+            "body_md": (
+                '- Cancelling a diagnostics download no longer interrupts navigation.\n'
+                '- If the theme menu cannot load, you can still switch themes without losing form input.'
+            ),
+        },
+    },
+    {
         "version": "0.17.12",
         "released_at": datetime(2026, 12, 30, 20, 1, tzinfo=UTC),
         "ru": {
