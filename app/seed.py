@@ -665,6 +665,102 @@ async def seed_help_articles() -> None:
         },
     ]
 
+    seeds.extend([{'body_md': '## Установите агент\n'
+                 '\n'
+                 'Откройте приложение для macOS на том Mac, где будут выполняться тесты.\n'
+                 '\n'
+                 '## Подключите Mac\n'
+                 '\n'
+                 'В профиле откройте «Компьютеры». Создайте ключ и введите его в агенте.\n'
+                 '\n'
+                 '## Начните исследование\n'
+                 '\n'
+                 'Выберите сборку и устройство, затем запустите исследование.',
+      'excerpt': 'Первый запуск на Mac',
+      'section': 'getting_started',
+      'slug': 'guide-first',
+      'sort_order': -3,
+      'title': 'Первый запуск на Mac',
+      'translations': {'en': {'body_md': '## Install the agent\n'
+                                         '\n'
+                                         'Open the macOS app on the Mac where you will run your tests.\n'
+                                         '\n'
+                                         '## Connect your Mac\n'
+                                         '\n'
+                                         'Go to Profile → Computers. Create a pairing key and enter it '
+                                         'in the agent.\n'
+                                         '\n'
+                                         '## Start exploring\n'
+                                         '\n'
+                                         'Choose a build and a device, then start a run.',
+                              'excerpt': 'First run on a Mac',
+                              'title': 'First run on a Mac'}}},
+     {'body_md': '## Установите агент\n'
+                 '\n'
+                 'Откройте «Профиль» → «Компьютеры» и скачайте агент на свой Mac.\n'
+                 '\n'
+                 '## Подключите Mac\n'
+                 '\n'
+                 'Создайте ключ подключения и введите его в «Марков Агент». Никому не передавайте ключ.\n'
+                 '\n'
+                 '## Проверьте подключение\n'
+                 '\n'
+                 'Перед запуском убедитесь, что у вашего Mac в разделе «Компьютеры» указан статус «В '
+                 'сети».',
+      'excerpt': 'Установка агента',
+      'section': 'getting_started',
+      'slug': 'guide-install',
+      'sort_order': -2,
+      'title': 'Подключение агента Mac',
+      'translations': {'en': {'body_md': '## Install Markov Agent\n'
+                                         '\n'
+                                         'Open Profile → Computers and download the agent on your Mac.\n'
+                                         '\n'
+                                         '## Pair your Mac\n'
+                                         '\n'
+                                         'Create a pairing key and enter it in Markov Agent. Keep the '
+                                         'key private.\n'
+                                         '\n'
+                                         '## Check the connection\n'
+                                         '\n'
+                                         'In Computers, check that your Mac is online before starting a '
+                                         'run.',
+                              'excerpt': 'Install the agent',
+                              'title': 'Connect the Mac agent'}}},
+     {'body_md': '## Участник\n'
+                 '\n'
+                 'Работает с запусками в рабочем пространстве. Не может менять состав команды.\n'
+                 '\n'
+                 '## Модератор\n'
+                 '\n'
+                 'Может добавлять и удалять участников. Эти права есть и у владельца рабочего '
+                 'пространства.\n'
+                 '\n'
+                 '## Приглашения\n'
+                 '\n'
+                 'Перед принятием приглашения проверьте название рабочего пространства и назначенную '
+                 'роль.',
+      'excerpt': 'Управление доступом',
+      'section': 'admin',
+      'slug': 'guide-access',
+      'sort_order': -1,
+      'title': 'Роли и приглашения',
+      'translations': {'en': {'body_md': '## Member\n'
+                                         '\n'
+                                         'Can work on runs within the workspace. Members cannot manage '
+                                         'the team.\n'
+                                         '\n'
+                                         '## Moderator\n'
+                                         '\n'
+                                         'Can add and remove workspace members. Owners can also manage '
+                                         'membership.\n'
+                                         '\n'
+                                         '## Invitations\n'
+                                         '\n'
+                                         'Check the workspace and the assigned role before accepting an '
+                                         'invitation.',
+                              'excerpt': 'Access management',
+                              'title': 'Roles and invitations'}}}])
     from app.models.help import HelpArticle as _H
     async with async_session_maker() as session:
         for item in seeds:
@@ -693,6 +789,20 @@ async def seed_release_notes() -> None:
 
     notes = [
         {
+            "version": "0.17.3",
+            "title": "Редактор справки",
+            "excerpt": "Администраторы могут создавать и обновлять статьи на двух языках.",
+            "released_at": _dt(2026, 12, 30, 15, 0, tzinfo=_tz.utc),
+            "body_md": "В справке выберите «Новая статья» или откройте статью и нажмите «Изменить». Проверьте оформление во вкладке «Просмотр» и опубликуйте текст.",
+        },
+        {
+            "version": "0.17.2",
+            "title": "Обновление агента для Mac",
+            "excerpt": "Агент пропускает голосование и принятие условий при исследовании приложения.",
+            "released_at": _dt(2026, 12, 30, 14, 55, tzinfo=_tz.utc),
+            "body_md": "Обновите агент в разделе «Компьютеры». В веб-приложении также исправлены поиск обращений и обновление названия рабочего пространства.",
+        },
+        {
             "version": "0.17.1",
             "title": "Личные ключи и подключённые компьютеры",
             "excerpt": "Управляйте компьютерами и ключами в профиле. Перед запуском проверьте, какие данные получит провайдер.",
@@ -706,14 +816,13 @@ async def seed_release_notes() -> None:
         },
         {
             "version": "0.17.0",
-            "title": "Справочник облачных и локальных эмуляторов и физических устройств, параллельные сборки на одном эмуляторе и точечный сброс данных прогона",
-            "excerpt": "Справочник устройств разделён на облачные (для всего пространства) и локальные (только для владельца) эмуляторы и физические устройства, добавлена параллельная установка нескольких сборок одного приложения без затирания прежних и отдельный переключатель очистки данных предыдущего прогона.",
+            "title": "Устройства и сборки",
+            "excerpt": "На одном эмуляторе можно тестировать несколько версий приложения.",
             "released_at": _dt(2026, 12, 26, 17, 45, tzinfo=_tz.utc),
             "body_md": (
-                "## Что нового в v0.17.0\n\n"
-                "- **Справочник эмуляторов и физических устройств (облачные и локальные)** — в разделе *Справочники → Эмуляторы и устройства* поддерживаются четыре категории: **облачные эмуляторы** и **облачные физические устройства** (доступны всем участникам рабочего пространства), а также **локальные эмуляторы** и **локальные физические устройства** (строго приватны и видны только самому пользователю). Новые эмуляторы создаются на узле прямо из справочника, а существующие эмуляторы и подключённые смартфоны добавляются в один клик.\n"
-                "- **Несколько независимых сборок приложения на одном эмуляторе** — при запуске прогона можно выбрать уже установленную на эмуляторе сборку без повторной загрузки архива либо установить новую сборку **рядом с существующей** (`side-by-side`). Все установленные сборки сохраняются на эмуляторе и могут запускаться независимо друг от друга.\n"
-                "- **Точечный сброс данных предыдущего прогона без слепков сессий** — добавлен отдельный переключатель *«Сбросить данные предыдущего прогона»*, который за доли секунды очищает кеш, песочницу и записи Keychain только выбранной сборки (не затрагивая соседние сборки на эмуляторе). Костыль со слепками сессий полностью удалён: сценарии входа всегда выполняются штатно."
+                "- В справочнике облачные устройства доступны команде, а локальные видны только владельцу.\n"
+                "- При запуске выберите установленную сборку или установите новую рядом с ней.\n"
+                "- Перед прогоном можно очистить данные выбранной сборки. Данные остальных сборок сохранятся."
             ),
         },
         {
@@ -1304,6 +1413,14 @@ async def seed_release_notes() -> None:
             )
             existing = r.scalar_one_or_none()
             if existing is not None:
+                # Refresh only the original 0.17.0 copy, never an administrator's edits.
+                if item["version"] == "0.17.0":
+                    from hashlib import sha256
+                    text = "\n".join((existing.title, existing.excerpt or "", existing.body_md))
+                    if sha256(text.encode()).hexdigest() == "0e4ec76ebe888ce6c22f01bd6cbbe858f8ff6f679dcb9eb6cf929afc07f01fae":
+                        existing.title = item["title"]
+                        existing.excerpt = item["excerpt"]
+                        existing.body_md = item["body_md"]
                 if str(item["version"]).startswith("0.14."):
                     existing.title = str(item["title"])
                     existing.excerpt = str(item["excerpt"])

@@ -50,6 +50,8 @@ class HelpArticle(Base):
     body_md: Mapped[str] = mapped_column(Text, nullable=False)
     excerpt: Mapped[str | None] = mapped_column(Text, nullable=True)
     sort_order: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    translations: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
+    revision: Mapped[int] = mapped_column(Integer, nullable=False, server_default="1")
     # Cached 28-day view count, recomputed periodically. Avoids a join
     # to help_article_views on every list request.
     views_28d: Mapped[int] = mapped_column(Integer, default=0, nullable=False)

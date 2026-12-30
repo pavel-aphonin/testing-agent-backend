@@ -120,7 +120,7 @@ init_sentry(
 
 logger = logging.getLogger(__name__)
 
-_EXPECTED_ALEMBIC_HEAD = "20261229_profile_name"
+_EXPECTED_ALEMBIC_HEAD = "20261230_help_editor"
 _db_init_lock = asyncio.Lock()
 _db_status: dict[str, str] = {"state": "starting", "detail": ""}
 
@@ -137,7 +137,7 @@ def _resolve_app_version() -> str:
                 return v
     except Exception:
         pass
-    return "0.17.1"
+    return "0.17.3"
 
 
 APP_VERSION = _resolve_app_version()

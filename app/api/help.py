@@ -16,7 +16,7 @@ from __future__ import annotations
 
 from datetime import date, datetime, time, timedelta, timezone
 from typing import Annotated, Literal
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, ConfigDict, EmailStr, Field, model_validator
@@ -27,6 +27,7 @@ from app.auth.users import current_active_user, require_permission
 from app.db import get_async_session
 from app.i18n_content import (
     HELP_SECTION_LABELS_EN,
+    HELP_ARTICLES_EN,
     localize_help_article_dict,
     pick_request_lang,
 )
@@ -171,14 +172,119 @@ async def list_sections(request: Request) -> list[dict]:
 # ── Articles ─────────────────────────────────────────────────────────────────
 
 
+class ArticleText(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    title: str = Field(min_length=1, max_length=200)
+    excerpt: str | None = Field(None, max_length=1000)
+    body_md: str = Field(min_length=1, max_length=100000)
+
+
+class ArticleWrite(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    section: HelpArticleSection
+    ru: ArticleText | None = None
+    en: ArticleText | None = None
+
+    @model_validator(mode="after")
+    def has_text(self):
+        if not self.ru and not self.en:
+            raise ValueError("Provide at least one language")
+        return self
+
+
+class ArticleEdit(ArticleWrite):
+    revision: int = Field(ge=1)
+
+
+class EditorArticle(ArticleEdit):
+    slug: str
+
+
+def _editor(user: Annotated[User, Depends(current_active_user)]) -> User:
+    if not user.is_superuser and user.role_code != "admin":
+        raise HTTPException(403, "Administrator access required")
+    return user
+
+
+def _editor_data(article: HelpArticle) -> dict:
+    source = {k: getattr(article, k) for k in ("title", "excerpt", "body_md")}
+    if article.translations is None:
+        en = HELP_ARTICLES_EN.get(article.slug)
+        ru = source
+    else:
+        en = article.translations.get("en")
+        ru = None if article.translations.get("base") == "en" else source
+    return dict(slug=article.slug, section=article.section, revision=article.revision, ru=ru, en=en)
+
+
+async def _write_article(session: AsyncSession, article: HelpArticle, data: ArticleWrite) -> dict:
+    primary = data.ru or data.en
+    assert primary
+    article.section = data.section.value
+    article.title, article.excerpt, article.body_md = primary.title, primary.excerpt, primary.body_md
+    article.translations = {}
+    if data.ru and data.en:
+        article.translations = {"en": data.en.model_dump()}
+    elif not data.ru:
+        article.translations = {"base": "en", "en": primary.model_dump()}
+    session.add(article)
+    await session.commit()
+    await session.refresh(article)
+    return _editor_data(article)
+
+
+@router.post("/admin/articles", response_model=EditorArticle, status_code=201)
+async def create_article(
+    data: ArticleWrite,
+    _admin: Annotated[User, Depends(_editor)],
+    session: Annotated[AsyncSession, Depends(get_async_session)],
+):
+    return await _write_article(session, HelpArticle(slug="article-" + uuid4().hex), data)
+
+
+@router.get("/admin/articles/{slug}", response_model=EditorArticle)
+async def read_editor(
+    slug: str,
+    _admin: Annotated[User, Depends(_editor)],
+    session: Annotated[AsyncSession, Depends(get_async_session)],
+):
+    article = await session.scalar(select(HelpArticle).where(HelpArticle.slug == slug))
+    if article is None:
+        raise HTTPException(404, "Article not found")
+    return _editor_data(article)
+
+
+@router.put("/admin/articles/{slug}", response_model=EditorArticle)
+async def update_article(
+    slug: str,
+    data: ArticleEdit,
+    _admin: Annotated[User, Depends(_editor)],
+    session: Annotated[AsyncSession, Depends(get_async_session)],
+):
+    article = await session.scalar(select(HelpArticle).where(HelpArticle.slug == slug).with_for_update())
+    if article is None:
+        raise HTTPException(404, "Article not found")
+    if article.revision != data.revision:
+        raise HTTPException(409, "Article has changed")
+    article.revision += 1
+    return await _write_article(session, article, data)
+
+
+def _translate(article: HelpArticle, data: dict, lang: str) -> dict:
+    if article.translations is None:
+        return localize_help_article_dict(data, lang)
+    translation = article.translations.get(lang) or {}
+    return {key: translation.get(key, value) for key, value in data.items()}
+
+
 def _article_to_list_dict(article: HelpArticle, lang: str) -> dict:
     base = HelpArticleList.model_validate(article).model_dump()
-    return localize_help_article_dict(base, lang)
+    return _translate(article, base, lang)
 
 
 def _article_to_full_dict(article: HelpArticle, lang: str) -> dict:
     base = HelpArticleFull.model_validate(article).model_dump()
-    return localize_help_article_dict(base, lang)
+    return _translate(article, base, lang)
 
 
 @router.get("/articles", response_model=list[HelpArticleList])

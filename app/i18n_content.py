@@ -620,6 +620,16 @@ def localize_help_article_dict(data: dict[str, Any], lang: str) -> dict[str, Any
 # ── Release Notes (English translations by version) ──────────────────────────
 
 RELEASE_NOTES_EN: dict[str, dict[str, str]] = {
+    "0.17.3": {
+        "title": "Help editor",
+        "excerpt": "Administrators can create and edit articles in two languages.",
+        "body_md": "In Help, choose New article or open an article and select Edit. Check the formatting in Preview before publishing.",
+    },
+    "0.17.2": {
+        "title": "Mac agent update",
+        "excerpt": "The agent now skips voting and accepting terms during exploration.",
+        "body_md": "Update the agent in Computers. We also fixed feedback search and workspace name updates in the web app.",
+    },
     "0.17.1": {
         "title": "Personal keys and connected computers",
         "excerpt": "Manage computers and keys in your profile. Review what the provider will receive before starting a run.",
@@ -631,13 +641,12 @@ RELEASE_NOTES_EN: dict[str, dict[str, str]] = {
         ),
     },
     "0.17.0": {
-        "title": "Cloud & Local Emulators and Physical Devices Directory, Coexisting Side-by-Side App Builds & Per-Run Data Reset",
-        "excerpt": "Structured the device directory into cloud (workspace-shared) and local (strictly personal) emulators and physical devices, enabled side-by-side installation of multiple builds on the same emulator, and added an explicit per-run data reset toggle while removing session snapshots.",
+        "title": "Devices and app builds",
+        "excerpt": "Test multiple versions of an app on the same emulator.",
         "body_md": (
-            "## What's new in v0.17.0\n\n"
-            "- **Emulators & Physical Devices Directory (Cloud & Local)** — *Dictionaries → Emulators & Devices* now manages four distinct categories: **cloud emulators** and **cloud physical devices** (shared across the workspace), plus **local emulators** and **local physical devices** (visible exclusively to their owner). New emulators are provisioned directly from the directory, and existing emulators or USB devices can be attached in one click.\n"
-            "- **Multiple coexisting app builds on a single emulator** — in *New Run*, choose an already-installed build without uploading a file, or install a new build **side-by-side** alongside existing builds so two or more versions live and run independently on the same emulator.\n"
-            "- **Surgical previous-run data reset & zero snapshot crutches** — added a dedicated *Reset previous run data* switch that clears sandbox storage, preferences, and Keychain entries strictly for the selected build while leaving sibling builds intact. Session snapshots have been completely removed so login flows execute cleanly as standard scenarios."
+            "- Your workspace shares cloud devices. Only you can see your local devices.\n"
+            "- Choose an installed build or install a new one alongside it.\n"
+            "- Reset the selected build before a run without affecting the others."
         ),
     },
     "0.16.12": {
