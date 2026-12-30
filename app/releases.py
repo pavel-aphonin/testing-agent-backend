@@ -5,6 +5,30 @@ from datetime import UTC, datetime
 
 RELEASES = [
     {
+        "version": "0.17.6",
+        "released_at": datetime(2026, 12, 30, 16, 11, tzinfo=UTC),
+        "ru": {
+            "title": "Быстрее открываются вход и список запусков",
+            "excerpt": "Браузер раньше начинает загружать интерфейс и скачивает меньше файлов.",
+            "body_md": (
+                "- На странице входа и в дашборде больше не требуется загружать библиотеку графов.\n"
+                "- Справочники для нового запуска загружаются при открытии формы.\n"
+                "- Сервер загружает инструменты миграции только при необходимости. "
+                "Для медленных запросов теперь видно время обработки до отправки заголовков."
+            ),
+        },
+        "en": {
+            "title": "Faster sign-in and run history",
+            "excerpt": "The browser starts loading the interface earlier and downloads fewer files.",
+            "body_md": (
+                "- Sign-in and the dashboard no longer load the graph library.\n"
+                "- The new run form fetches its additional reference data when you open it.\n"
+                "- The server loads migration tools only when needed. "
+                "Slow request logs now show how long it took to prepare response headers."
+            ),
+        },
+    },
+    {
         "version": "0.17.5",
         "released_at": datetime(2026, 12, 30, 16, 0, tzinfo=UTC),
         "ru": {

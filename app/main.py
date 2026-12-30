@@ -5,8 +5,7 @@ import logging
 import os
 from contextlib import asynccontextmanager
 
-from alembic import command
-from alembic.config import Config
+from time import perf_counter
 from pathlib import Path as _Path
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import create_async_engine
@@ -149,6 +148,9 @@ _PG_BOOTSTRAP_ADVISORY_LOCK_ID = 88472016
 def _run_upgrade_with_connection(connection) -> None:
     """Run ``alembic upgrade head`` directly on an active sync-bridged Connection
     (no background thread or nested ``asyncio.run()`` needed)."""
+    from alembic import command
+    from alembic.config import Config
+
     backend_root = _Path(__file__).resolve().parents[1]
     cfg = Config(str(backend_root / "alembic.ini"))
     cfg.set_main_option("script_location", str(backend_root / "alembic"))
@@ -288,12 +290,15 @@ async def _initialize_database_if_needed() -> None:
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    started = perf_counter()
     try:
         await _initialize_database_if_needed()
     except Exception as exc:
         _db_status["state"] = "error"
         _db_status["detail"] = f"{type(exc).__name__}: {exc}"
         logger.exception("Database startup initialization failed: %s", exc)
+    logger.info("Database startup check state=%s duration_ms=%.1f",
+                _db_status["state"], (perf_counter() - started) * 1000)
     yield
     await engine.dispose()
 
@@ -371,9 +376,13 @@ app.add_middleware(LoginRateLimitMiddleware)
 @app.middleware("http")
 async def _lazy_db_init_middleware(request: Request, call_next):
     """Retry DB initialization lazily if the cold boot raced Neon wake-up."""
+    started = perf_counter()
+    first_request = not getattr(app.state, "received_request", False)
+    app.state.received_request = True
     if (
         _db_status.get("state") in ("starting", "error")
         and settings.is_database_configured
+        and request.method != "OPTIONS"
         and request.url.path != "/health"
     ):
         try:
@@ -382,7 +391,19 @@ async def _lazy_db_init_middleware(request: Request, call_next):
             _db_status["state"] = "error"
             _db_status["detail"] = f"{type(exc).__name__}: {exc}"
             logger.warning("Lazy DB init retry failed: %s", exc)
-    return await call_next(request)
+    before_handler = perf_counter()
+    response = await call_next(request)
+    elapsed = (perf_counter() - started) * 1000
+    init_ms = (before_handler - started) * 1000
+    # Up to the response headers only. Use the route template, never IDs or query strings.
+    response.headers.append("Server-Timing", f"app;dur={elapsed:.1f}, dbinit;dur={init_ms:.1f}")
+    if first_request or elapsed >= 500:
+        logger.info(
+            "API request first=%s method=%s route=%s status=%d app_ms=%.1f db_init_ms=%.1f",
+            first_request, request.method, getattr(request.scope.get("route"), "path", "-"),
+            response.status_code, elapsed, init_ms,
+        )
+    return response
 
 
 _SWAGGER_DARK_INJECTION = """
