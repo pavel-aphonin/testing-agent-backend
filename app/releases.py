@@ -5,6 +5,26 @@ from datetime import UTC, datetime
 
 RELEASES = [
     {
+        "version": "0.17.15",
+        "released_at": datetime(2026, 12, 30, 20, 40, tzinfo=UTC),
+        "ru": {
+            "title": "Закрытие окон клавишей Escape",
+            "excerpt": "Первое нажатие Escape закрывает открытое окно, даже если подсказка ещё исчезает.",
+            "body_md": (
+                '- Исправили закрытие панели ИИ-помощника во время загрузки.\n'
+                '- Исправили отмену выхода из аккаунта сразу после открытия окна.'
+            ),
+        },
+        "en": {
+            "title": "Closing dialogs with Escape",
+            "excerpt": "Escape now closes the open dialog on the first press, even while a tooltip is fading out.",
+            "body_md": (
+                '- Fixed closing the AI assistant while it loads.\n'
+                '- Fixed cancelling sign-out immediately after opening the confirmation dialog.'
+            ),
+        },
+    },
+    {
         "version": "0.17.14",
         "released_at": datetime(2026, 12, 30, 20, 34, tzinfo=UTC),
         "ru": {
