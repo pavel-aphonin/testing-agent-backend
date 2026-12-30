@@ -782,7 +782,11 @@ def release_notes():
     """Return the canonical Russian release history in publication order."""
     from datetime import datetime as _dt, timezone as _tz
 
+    from app.releases import RELEASES
+
     return [
+        *({"version": row["version"], "released_at": row["released_at"], **row["ru"]}
+          for row in RELEASES),
         {
             "version": "0.17.4",
             "title": "Анимация дашборда и таблицы отчёта",
@@ -1463,11 +1467,13 @@ async def seed_release_notes() -> None:
     from app.models.release_note import ReleaseNote
 
     async with async_session_maker() as session:
-        for item in release_notes():
-            r = await session.execute(
-                select(ReleaseNote).where(ReleaseNote.version == item["version"])
-            )
-            existing = r.scalar_one_or_none()
+        notes = release_notes()
+        rows = await session.scalars(
+            select(ReleaseNote).where(ReleaseNote.version.in_([n["version"] for n in notes]))
+        )
+        by_version = {row.version: row for row in rows}
+        for item in notes:
+            existing = by_version.get(item["version"])
             if existing is not None:
                 # Refresh only the original 0.17.0 copy, never an administrator's edits.
                 if item["version"] == "0.17.0":

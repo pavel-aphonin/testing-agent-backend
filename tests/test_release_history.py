@@ -27,3 +27,34 @@ def test_release_history_has_both_languages():
         expected = RELEASE_NOTES_EN[note.version]
         assert translated == tuple(expected[key] for key in ("title", "excerpt", "body_md")), note.version
         assert all(text and not has_cyrillic(text) for text in translated), note.version
+
+
+def test_production_gate():
+    from copy import deepcopy
+
+    import pytest
+
+    from app.releases import RELEASES, validate_history
+    from check_release import check_upgrade
+
+    version = RELEASES[0]["version"]
+    validate_history(version, RELEASES)
+    for lang in ("ru", "en"):
+        for field in ("title", "excerpt", "body_md"):
+            broken = deepcopy(RELEASES)
+            broken[0][lang][field] = "   "
+            with pytest.raises(ValueError):
+                validate_history(version, broken)
+        broken = deepcopy(RELEASES)
+        broken[0][lang] = broken[0]["en" if lang == "ru" else "ru"]
+        with pytest.raises(ValueError):
+            validate_history(version, broken)
+    with pytest.raises(ValueError):
+        validate_history("0.0.0", RELEASES)
+    live = {"status": "ok", "database": "ok", "version": "0.17.9"}
+    check_upgrade("0.17.10", live)
+    for bad in ("0.17.9", "0.17.8", "0.017.10", "0.17.9-test"):
+        with pytest.raises(ValueError):
+            check_upgrade(bad, live)
+    with pytest.raises(ValueError):
+        check_upgrade("0.17.10", dict(live, database="error"))

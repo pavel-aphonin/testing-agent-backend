@@ -20,7 +20,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, ConfigDict, Field
-from sqlalchemy import func, select
+from sqlalchemy import and_, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.users import current_active_user, require_permission
@@ -28,6 +28,7 @@ from app.db import get_async_session
 from app.i18n_content import localize_release_note_fields, pick_request_lang
 from app.models.release_note import ReleaseNote, ReleaseNoteDismissal
 from app.models.user import User
+from app.releases import validate_copy
 
 router = APIRouter(prefix="/api/release-notes", tags=["release-notes"])
 admin_router = APIRouter(prefix="/api/admin/release-notes", tags=["release-notes"])
@@ -97,6 +98,30 @@ async def _dismissed_ids(session: AsyncSession, user_id: UUID) -> set[UUID]:
     return {row[0] for row in r.all()}
 
 
+@router.get("/current-metadata")
+async def current_metadata(
+    request: Request,
+    session: Annotated[AsyncSession, Depends(get_async_session)],
+) -> dict:
+    """Build-time proof of publication. Never expose release text or drafts."""
+    latest = await session.scalar(
+        select(ReleaseNote).where(ReleaseNote.is_published.is_(True))
+        .order_by(ReleaseNote.released_at.desc()).limit(1)
+    )
+    if not latest or latest.version != request.app.version:
+        raise HTTPException(503, "Release has not been published yet")
+    keys = ("title", "excerpt", "body_md")
+    for lang in ("ru", "en"):
+        values = localize_release_note_fields(
+            latest.version, latest.title, latest.excerpt, latest.body_md, lang
+        )
+        try:
+            validate_copy(lang, dict(zip(keys, values)))
+        except ValueError as exc:
+            raise HTTPException(503, "Release translation incomplete") from exc
+    return {"version": latest.version, "locales": ["ru", "en"]}
+
+
 @router.get("", response_model=list[ReleaseNoteWithStatus])
 async def list_release_notes(
     request: Request,
@@ -151,36 +176,34 @@ async def unread_summary(
     """Cheap endpoint the sidebar polls to decide whether to show the
     red dot on the "Что нового?" plaque + preload the newest note."""
     lang = pick_request_lang(request)
-    dismissed = await _dismissed_ids(session, user.id)
-
-    total_q = await session.execute(
-        select(func.count(ReleaseNote.id)).where(ReleaseNote.is_published.is_(True))
-    )
-    total = int(total_q.scalar() or 0)
-    unread = total - len(dismissed & await _published_ids(session))
-
-    latest_q = await session.execute(
-        select(ReleaseNote)
+    # One dismissal per (user, note). Count over the published rows before LIMIT.
+    seen = ReleaseNoteDismissal.note_id
+    result = await session.execute(
+        select(ReleaseNote, func.count().over() - func.count(seen).over(), seen.is_not(None))
+        .outerjoin(ReleaseNoteDismissal, and_(
+            seen == ReleaseNote.id, ReleaseNoteDismissal.user_id == user.id
+        ))
         .where(ReleaseNote.is_published.is_(True))
         .order_by(ReleaseNote.released_at.desc())
         .limit(1)
     )
-    latest = latest_q.scalar_one_or_none()
-    latest_payload = None
-    if latest:
-        l_title, l_excerpt, l_body = localize_release_note_fields(
-            latest.version, latest.title, latest.excerpt, latest.body_md, lang
-        )
-        latest_payload = ReleaseNoteWithStatus(
-            id=latest.id,
-            version=latest.version,
-            title=l_title,
-            excerpt=l_excerpt,
-            body_md=l_body,
-            released_at=latest.released_at,
-            is_published=latest.is_published,
-            dismissed=latest.id in dismissed,
-        )
+    row = result.one_or_none()
+    if row is None:
+        return UnreadResponse(unread_count=0, latest=None)
+    latest, unread, dismissed = row
+    l_title, l_excerpt, l_body = localize_release_note_fields(
+        latest.version, latest.title, latest.excerpt, latest.body_md, lang
+    )
+    latest_payload = ReleaseNoteWithStatus(
+        id=latest.id,
+        version=latest.version,
+        title=l_title,
+        excerpt=l_excerpt,
+        body_md=l_body,
+        released_at=latest.released_at,
+        is_published=latest.is_published,
+        dismissed=dismissed,
+    )
     return UnreadResponse(
         unread_count=max(0, unread),
         latest=latest_payload,

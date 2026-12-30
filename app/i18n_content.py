@@ -15,6 +15,8 @@ from typing import Any
 
 from fastapi import Request
 
+from app.releases import RELEASES
+
 
 def pick_request_lang(request: Request | None) -> str:
     """Resolve request language (``"en"`` or ``"ru"``).
@@ -620,6 +622,7 @@ def localize_help_article_dict(data: dict[str, Any], lang: str) -> dict[str, Any
 # ── Release Notes (English translations by version) ──────────────────────────
 
 RELEASE_NOTES_EN: dict[str, dict[str, str]] = {
+    **{item["version"]: item["en"] for item in RELEASES},
     "0.17.4": {
         "title": "Dashboard animations and report tables",
         "excerpt": "Charts now update smoothly. In a graph node, scroll the table sideways to see the element ID.",

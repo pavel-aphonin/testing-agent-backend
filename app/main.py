@@ -137,7 +137,9 @@ def _resolve_app_version() -> str:
                 return v
     except Exception:
         pass
-    return "0.17.4"
+    from app.releases import RELEASES
+
+    return RELEASES[0]["version"]
 
 
 APP_VERSION = _resolve_app_version()
