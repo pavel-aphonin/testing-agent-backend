@@ -620,6 +620,17 @@ def localize_help_article_dict(data: dict[str, Any], lang: str) -> dict[str, Any
 # ── Release Notes (English translations by version) ──────────────────────────
 
 RELEASE_NOTES_EN: dict[str, dict[str, str]] = {
+    "0.17.4": {
+        "title": "Dashboard animations and report tables",
+        "excerpt": "Charts now update smoothly. In a graph node, scroll the table sideways to see the element ID.",
+        "body_md": (
+            "- **Dashboard.** Daily bars and app totals animate when you open the dashboard or change the date range. ApexCharts widgets animate changes in values. With Reduce Motion enabled, charts show the final values immediately.\n"
+            "- **On phones,** date labels no longer overlap. Recent runs make it easier to tell the app name from its identifier.\n"
+            "- **Screens and transitions.** The details and start buttons now line up. On narrow screens, the tables stack vertically.\n"
+            "- **Graph node.** Scroll horizontally with a gesture, the on-screen arrows or the arrow keys. Home and End take you to the first and last columns.\n"
+            "- **Local runs.** When the agent stops sending frames, the web app immediately checks the run status with the server."
+        ),
+    },
     "0.17.3": {
         "title": "Help editor",
         "excerpt": "Administrators can create and edit articles in two languages.",
@@ -658,6 +669,37 @@ RELEASE_NOTES_EN: dict[str, dict[str, str]] = {
             "- **Batched `SafetyGuard` (24→1 call/screen) & persistent HTTP keep-alive pool** — eliminated background safety queue contention against `PLANNER`, added cross-screen semantic safety caching, and fast-pathed `DYNAMIC_PERCEIVER` and `GROUNDING_VERIFIER`.\n"
             "- **2.6× faster iOS AXe & `ScenarioRunner` on complex apps** — reused settled native AX snapshots, routed `describe-ui --point` over persistent `AxeServe` (`~50 ms` vs `830 ms`), eliminated false-positive WebView scans on native screens with background `ScrollArea` containers, and fixed double-typing and `screenshot_max_dim` overrides.\n"
             "- **Faster Android pipeline** — low-latency `UiAutomator2` settings, raw XML `page_source` deduplication cache, and opt-in warm Appium session pooling."
+        ),
+    },
+    "0.16.11": {
+        "title": "Local demo runs on Mac",
+        "excerpt": "The web app shows how many demo runs you have left this month.",
+        "body_md": (
+            "- Demo users get five runs per month. Select a build on your Mac and explore it locally.\n"
+            "- You can save your personal OpenAI key in macOS Keychain."
+        ),
+    },
+    "0.16.10": {
+        "title": "New Markov icon and sample reports",
+        "excerpt": "The Mac agent has a new icon. The website now includes ten sample testing scenarios.",
+        "body_md": (
+            "- The Dock shows the new app icon and the menu bar uses a monochrome version.\n"
+            "- Choose an industry on the website and open a sample report without signing up."
+        ),
+    },
+    "0.16.9": {
+        "title": "Run status in the Mac agent",
+        "excerpt": "The Mac agent makes it easier to distinguish a lost connection from a stopped run.",
+        "body_md": (
+            "- Updated the active run window and streaming indicator in both light and dark mode.\n"
+            "- The agent asks for confirmation before you quit during a run."
+        ),
+    },
+    "0.16.8": {
+        "title": "A new look for the Mac agent",
+        "excerpt": "The app now uses a Liquid Glass design.",
+        "body_md": (
+            "Updated the window layout and panel styling in the macOS agent."
         ),
     },
     "0.16.7": {

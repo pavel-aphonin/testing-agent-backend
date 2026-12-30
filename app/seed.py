@@ -778,16 +778,24 @@ async def seed_help_articles() -> None:
 
 
 
-async def seed_release_notes() -> None:
-    """Seed product changelog. Idempotent — skip versions we already have.
-
-    Keep the body readable as markdown: the frontend renders with
-    ``react-markdown`` so we can use lists, bold, code spans, links.
-    """
+def release_notes():
+    """Return the canonical Russian release history in publication order."""
     from datetime import datetime as _dt, timezone as _tz
-    from app.models.release_note import ReleaseNote
 
-    notes = [
+    return [
+        {
+            "version": "0.17.4",
+            "title": "Анимация дашборда и таблицы отчёта",
+            "excerpt": "Графики плавно обновляются, а таблицу в узле графа можно прокрутить до ID элемента.",
+            "released_at": _dt(2026, 12, 30, 15, 34, tzinfo=_tz.utc),
+            "body_md": (
+                "- **Дашборд.** Столбцы запусков и полосы приложений плавно появляются при открытии и смене периода. Виджеты ApexCharts показывают изменение значений. Если в системе включено уменьшение движения, графики сразу показывают результат.\n"
+                "- **На телефоне** даты на оси больше не перекрываются. В последних запусках проще отличить название приложения от его идентификатора.\n"
+                "- **Экраны и переходы.** Выровняли кнопки просмотра и запуска с экрана. На узких экранах таблицы располагаются одна под другой.\n"
+                "- **Узел графа.** Прокрутите таблицу по горизонтали жестом, кнопками или стрелками на клавиатуре. Клавиши Home и End перемещают к первой и последней колонке.\n"
+                "- **Локальный запуск.** Когда агент перестаёт передавать кадры, веб-приложение сразу уточняет статус запуска у сервера."
+            ),
+        },
         {
             "version": "0.17.3",
             "title": "Редактор справки",
@@ -836,6 +844,45 @@ async def seed_release_notes() -> None:
                 "- **Батчинг `SafetyGuard` (1 запрос вместо 24) и `keep-alive` пул соединений** — устранена очередь фоновых проверок безопасности перед `PLANNER`, добавлен межэкранный кэш безопасных элементов и быстрый путь для `DYNAMIC_PERCEIVER` и `GROUNDING_VERIFIER`.\n"
                 "- **Ускорение iOS AXe и `ScenarioRunner` в 2.6× на тяжёлых приложениях** — убрано повторное чтение `describe-ui` после стабилизации экрана, точечные запросы `describe-ui --point` переведены на открытый пайп `AxeServe` (`~50 мс` вместо `830 мс`), исключены ложные веб-сканы на нативных экранах с фоновым `ScrollArea`, устранены регрессии двойного ввода текста и сжатия скриншотов.\n"
                 "- **Ускорение Android-тракта** — низколатентные настройки `UiAutomator2`, кэш дедупликации сырого XML `page_source` и пул тёплых сессий Appium."
+            ),
+        },
+        {
+            "version": "0.16.11",
+            "title": "Локальные демозапуски на Mac",
+            "excerpt": "В веб-приложении видно, сколько демозапусков осталось в этом месяце.",
+            "released_at": _dt(2026, 12, 22, 14, 20, tzinfo=_tz.utc),
+            "body_md": (
+                "- В деморежиме можно выполнить пять запусков в месяц. Выберите сборку на Mac и запустите исследование локально.\n"
+                "- Личный ключ OpenAI можно сохранить в Связке ключей macOS."
+            ),
+        },
+        {
+            "version": "0.16.10",
+            "title": "Новый знак «Маркова» и примеры отчётов",
+            "excerpt": "Обновили иконку агента для Mac и добавили на сайт десять примеров тестирования.",
+            "released_at": _dt(2026, 12, 21, 20, 53, tzinfo=_tz.utc),
+            "body_md": (
+                "- В Dock появилась новая иконка, в строке меню — одноцветная версия знака.\n"
+                "- На сайте можно выбрать отрасль и открыть пример отчёта без регистрации."
+            ),
+        },
+        {
+            "version": "0.16.9",
+            "title": "Состояния запуска в агенте для Mac",
+            "excerpt": "В агенте легче отличить потерю связи от остановки запуска.",
+            "released_at": _dt(2026, 12, 21, 12, 43, tzinfo=_tz.utc),
+            "body_md": (
+                "- Обновили окно активного запуска и индикатор трансляции в светлой и тёмной темах.\n"
+                "- При выходе во время запуска агент просит подтверждение."
+            ),
+        },
+        {
+            "version": "0.16.8",
+            "title": "Обновлённый интерфейс агента для Mac",
+            "excerpt": "Окна приложения получили оформление Liquid Glass.",
+            "released_at": _dt(2026, 12, 21, 12, 31, tzinfo=_tz.utc),
+            "body_md": (
+                "Обновили компоновку окон и оформление панелей агента для macOS."
             ),
         },
         {
@@ -1406,8 +1453,17 @@ async def seed_release_notes() -> None:
         },
     ]
 
+
+async def seed_release_notes() -> None:
+    """Seed product changelog. Idempotent — skip versions we already have.
+
+    Keep the body readable as markdown: the frontend renders with
+    ``react-markdown`` so we can use lists, bold, code spans, links.
+    """
+    from app.models.release_note import ReleaseNote
+
     async with async_session_maker() as session:
-        for item in notes:
+        for item in release_notes():
             r = await session.execute(
                 select(ReleaseNote).where(ReleaseNote.version == item["version"])
             )
