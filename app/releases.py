@@ -5,6 +5,26 @@ from datetime import UTC, datetime
 
 RELEASES = [
     {
+        "version": "0.17.14",
+        "released_at": datetime(2026, 12, 30, 20, 34, tzinfo=UTC),
+        "ru": {
+            "title": "Плавнее меню и поиск",
+            "excerpt": "Боковое меню плавнее сворачивается и раскрывается в Safari.",
+            "body_md": (
+                '- Сохранили всплывающие подсказки и упростили отрисовку их теней.\n'
+                '- Выбранный раздел сразу подсвечивается, пока загружается страница. В поиске стало меньше лишних перерисовок.'
+            ),
+        },
+        "en": {
+            "title": "Smoother navigation and search",
+            "excerpt": "The sidebar expands and collapses more smoothly in Safari.",
+            "body_md": (
+                '- Kept tooltips and simplified how their shadows are drawn.\n'
+                '- The selected section is highlighted while its page loads. Search now avoids unnecessary redraws.'
+            ),
+        },
+    },
+    {
         "version": "0.17.13",
         "released_at": datetime(2026, 12, 30, 20, 10, tzinfo=UTC),
         "ru": {
